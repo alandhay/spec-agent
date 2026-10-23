@@ -8,6 +8,7 @@ configured; S3 is then the record and the local folder the working copy.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 import sys
@@ -18,6 +19,32 @@ from pathlib import Path
 SOURCE_TYPES = (".bas", ".asm", ".inc")
 UNNAMED = "New project"
 MAX_VERSIONS = 50                  # versions kept per project; the oldest go first
+EARLIER = "Earlier programs"       # the name of the project made from programs from before there were projects
+
+
+def title_of(file_name: str) -> str:
+    """A project name made from a program's file name: lleida_centre.bas -> "Lleida centre"."""
+    words = " ".join(re.split(r"[_\-\s]+", Path(file_name).stem)).strip()
+    return (words[:1].upper() + words[1:])[:48] or UNNAMED
+
+
+def remarks(source: Path) -> str:
+    """The text of the REM lines a BASIC program starts with, as a summary for it."""
+    said = []
+    try:
+        lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        found = re.match(r"\s*\d+\s+REM\b\s*(.*)", line)
+        if not found:
+            break
+        text = found.group(1).strip(" -*=:")
+        if text:
+            said.append(text)
+    return " ".join(" ".join(said).split())[:300]
 
 
 class Project:
@@ -131,6 +158,27 @@ class Project:
                     (self.programs / name).write_bytes(data)
         return sorted(name for name in current.keys() | wanted.keys() if current.get(name) != wanted.get(name))
 
+    def programs_in(self) -> list[Path]:
+        return sorted(p for p in self.programs.glob("*") if p.is_file() and p.suffix.lower() == ".bas")
+
+    def forget_files(self, names: set[str]) -> list[str]:
+        """Take files out of every kept version (they have moved to another project); return the paths removed."""
+        removed = []
+        with self._lock:
+            versions = self.versions()
+            for version in versions:
+                for name in names & set(version["files"]):
+                    (self.folder / "history" / str(version["n"]) / name).unlink(missing_ok=True)
+                    removed.append(f"history/{version['n']}/{name}")
+                version["files"] = [f for f in version["files"] if f not in names]
+            kept = [v for v in versions if v["files"]]
+            for gone in versions:
+                if not gone["files"]:
+                    shutil.rmtree(self.folder / "history" / str(gone["n"]), ignore_errors=True)
+            if versions:
+                (self.folder / "history.jsonl").write_text("".join(json.dumps(v) + "\n" for v in kept), encoding="utf-8")
+        return removed
+
     def summary(self) -> dict:
         files = sorted(p.name for p in self.programs.glob("*") if p.suffix.lower() in SOURCE_TYPES)
         return {"id": self.id, "name": self.meta["name"], "summary": self.meta.get("summary") or "",
@@ -150,6 +198,8 @@ class Library:
             self._fetch()
         self.projects = {p.name: Project(p) for p in sorted(self.root.iterdir()) if p.is_dir()}
         self._adopt(home / "programs")
+        for project in list(self.projects.values()):
+            self.split(project)
         try:
             wanted = (home / "current").read_text().strip()
         except OSError:
@@ -184,10 +234,54 @@ class Library:
             old.rename(project.programs)
             sources = [p for p in project.programs.glob("*.bas")]
             newest = max(sources, key=lambda p: p.stat().st_mtime, default=None)
-            project.meta.update(name="Earlier programs", main=newest.name if newest else None)
+            project.meta.update(name=EARLIER, main=newest.name if newest else None)
             project.save()
             self.projects[project.id] = project
             self.publish(project)
+
+    def split(self, project: Project) -> list[Project]:
+        """One program per project: give each .bas file but one in ``project`` a project of its own.
+
+        The program last run there (else the newest) stays, with the conversation, history and
+        picture, and the project is named after it. Each other one moves with the files named like it (its tape, machine code) to a
+        project named after it, and is taken out of the kept versions, so going back to one cannot
+        bring it back. The new projects' ids follow from the old one's, so this can safely be done
+        again after being cut short. Returns the new projects.
+        """
+        sources = project.programs_in()
+        if len(sources) < 2:
+            return []
+        main = project.meta.get("main") or ""
+        keep = next((p for p in sources if p.name == main), None) or max(sources, key=lambda p: p.stat().st_mtime)
+        made, moved = [], set()
+        for source in sources:
+            if source == keep:
+                continue
+            stem = source.stem
+            target = Project(self.root / f"{project.id}-{re.sub(r'[^A-Za-z0-9_-]', '', stem)[:40] or 'program'}")
+            for path in list(project.programs.glob("*")):
+                if path.is_file() and path.stem == stem:
+                    path.replace(target.programs / path.name)
+                    moved.add(path.name)
+            changed = (target.programs / source.name).stat().st_mtime
+            target.meta.update(name=title_of(source.name), summary=remarks(target.programs / source.name),
+                               created=project.meta.get("created", changed), updated=changed, main=source.name,
+                               split_from=project.id)
+            target.save()
+            self.projects[target.id] = target
+            made.append(target)
+        # Its name may have been about any of the programs (it came from the first request): it is now this one's.
+        project.meta.update(name=title_of(keep.name), summary=remarks(keep))
+        if project.meta.get("main") not in (None, keep.name) and not (project.programs / project.meta["main"]).is_file():
+            project.meta["main"] = keep.name
+        project.save()
+        gone = [f"programs/{name}" for name in sorted(moved)] + project.forget_files(moved)
+        for target in made:
+            self.publish(target)
+        self.publish(project)
+        self.unpublish(project, gone)
+        print(f"library: {project.id}: {len(made)} programs moved to projects of their own", file=sys.stderr, flush=True)
+        return made
 
     # -- the copy in S3 -------------------------------------------------------
 
@@ -216,6 +310,24 @@ class Library:
                             self._sent[key] = (stat.st_mtime, stat.st_size)
             except Exception as exc:
                 print(f"library: could not publish {project.id}: {exc}", file=sys.stderr, flush=True)
+
+    def unpublish(self, project: Project, paths: list[str]) -> None:
+        """Remove files of a project from the library in S3 (in the background, after any copying)."""
+        if self.bucket and paths:
+            threading.Thread(target=self._unpublish, args=(project, paths), daemon=True, name="specdev-library").start()
+
+    def _unpublish(self, project: Project, paths: list[str]) -> None:
+        with self._publishing:
+            keys = [f"{self.prefix}/{project.id}/{path}" for path in paths]
+            try:
+                s3 = self._client()
+                for start in range(0, len(keys), 1000):
+                    s3.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in keys[start:start + 1000]],
+                                                                  "Quiet": True})
+                for key in keys:
+                    self._sent.pop(key, None)
+            except Exception as exc:
+                print(f"library: could not remove files of {project.id}: {exc}", file=sys.stderr, flush=True)
 
     def _fetch(self) -> None:
         """Bring this person's library back from S3 (a new or rebuilt instance)."""

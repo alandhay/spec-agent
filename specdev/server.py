@@ -355,7 +355,11 @@ class Workspace:
         screen = self.bench.run(name, 3)         # long enough to see a quick program finish
         project = self.library.current
         project.meta["main"] = name
+        png = self.bench.view()
+        if png and not (project.folder / "thumb.png").is_file():    # a project split off from another has none yet
+            (project.folder / "thumb.png").write_bytes(png)
         project.save()
+        self.library.publish(project)
         return screen
 
     def info(self) -> dict:

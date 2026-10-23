@@ -323,6 +323,67 @@ def test_new_project_reuses_an_empty_one(tmp_path):
     assert {s["id"] for s in library.summaries()} == {first.id, second.id}
 
 
+class FakeLibraryS3:
+    def __init__(self):
+        self.uploaded, self.deleted = [], []
+
+    def upload_file(self, path, bucket, key):
+        self.uploaded.append(key)
+
+    def delete_objects(self, Bucket, Delete):
+        self.deleted += [o["Key"] for o in Delete["Objects"]]
+
+
+def library_settled():
+    for thread in [t for t in threading.enumerate() if t.name == "specdev-library"]:
+        thread.join(5)
+
+
+def test_library_gives_each_program_a_project_of_its_own(tmp_path, monkeypatch):
+    s3 = FakeLibraryS3()
+    monkeypatch.setattr(projects.Library, "_client", lambda self: s3)
+    project = Project(tmp_path / "projects" / "p1")
+    for name, text in [("a.bas", "10 REM Lleida map\n20 REM -- the old town\n30 PRINT 1\n"), ("b.bas", "10 PRINT 2\n"),
+                       ("lleida_centre.bas", "10 PRINT 3\n")]:
+        (project.programs / name).write_text(text)
+        (project.programs / name).with_suffix(".tap").write_bytes(b"tape")
+    (project.programs / "a.asm").write_text("ret\n")
+    (project.programs / "upload-1.jpg").write_bytes(b"jpg")
+    project.keep_version("both")
+    (project.folder / "chat.jsonl").write_text("{}\n")
+    project.meta.update(name="Several things", main="b.bas")
+    project.save()
+
+    library = projects.Library(tmp_path, bucket="bucket", prefix="library/me")
+    library_settled()
+    assert sorted(library.projects) == ["p1", "p1-a", "p1-lleida_centre"]
+    kept = library.projects["p1"]
+    assert sorted(p.name for p in kept.programs.iterdir()) == ["b.bas", "b.tap", "upload-1.jpg"]
+    assert kept.meta["name"] == "B" and kept.meta["main"] == "b.bas"                  # it has the conversation
+    assert (kept.folder / "chat.jsonl").is_file()
+    assert kept.versions()[-1]["files"] == ["b.bas"]
+    a = library.projects["p1-a"]
+    assert sorted(p.name for p in a.programs.iterdir()) == ["a.asm", "a.bas", "a.tap"]
+    assert a.meta["main"] == "a.bas" and a.meta["summary"] == "Lleida map the old town"
+    assert library.projects["p1-lleida_centre"].meta["name"] == "Lleida centre"
+    assert "library/me/p1/programs/a.bas" in s3.deleted and "library/me/p1/history/1/a.bas" in s3.deleted
+    assert "library/me/p1-a/programs/a.bas" in s3.uploaded
+    assert projects.Library(tmp_path).projects.keys() == library.projects.keys()        # nothing more to do
+
+
+def test_earlier_programs_are_named_after_the_one_they_keep(tmp_path):
+    project = Project(tmp_path / "projects" / "p1")
+    project.meta.update(name=projects.EARLIER)
+    project.save()
+    (project.programs / "spirograph.bas").write_text("10 PRINT 1\n")
+    (project.programs / "trump.bas").write_text("10 PRINT 2\n")
+    import os
+    os.utime(project.programs / "spirograph.bas", (1, 1))                             # trump.bas is newer
+    library = projects.Library(tmp_path)
+    assert library.projects["p1"].meta["name"] == "Trump"
+    assert library.projects["p1-spirograph"].meta["name"] == "Spirograph"
+
+
 def test_project_summary_is_listed(tmp_path):
     project = Project(tmp_path / "p")
     assert project.summary()["summary"] == ""
