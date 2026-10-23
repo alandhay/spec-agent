@@ -133,8 +133,10 @@ class Workspace:
         self.bench = workbench.Bench(project.programs, home=self.home)
         self.session = Session(self.bench, gate=self._gate, on_done=self._record, on_event=self._keep,
                                events=project.events(), resume=project.meta["session"], memory=self.memory,
-                               on_result=self._run_frame)
+                               on_result=self._run_frame, projects=self, on_idle=self._idle)
         self.edited: set[str] = set()       # files changed by hand since the agent last worked
+        self._request: tuple[str, str | None, str] = ("", None, "")   # the last request: text, picture, kind
+        self._handoff: dict | None = None   # a new project the agent asked for, started when it stops
         self.active = time.time()
         self.asleep = False
         self.email = ""                     # hosted: the sign-in address, from the token
@@ -193,6 +195,47 @@ class Workspace:
         project.save()
         self.library.publish(project)
 
+    # -- the agent's project tools (see agent.make_tools) -------------------------
+
+    def describe(self, name: str, summary: str) -> str:
+        project = self.library.current
+        name, summary = " ".join(str(name).split())[:48], " ".join(str(summary).split())[:300]
+        if not name:
+            raise workbench.BenchError("Give the project a name.")
+        project.meta.update(name=name, summary=summary, updated=time.time())
+        project.save()
+        self.library.publish(project)
+        return f'The project is now called "{name}".'
+
+    def start(self, name: str, summary: str) -> str:
+        if not any(p.suffix.lower() in SOURCE_TYPES for p in self.bench.programs.glob("*")):
+            raise workbench.BenchError("This project has no program yet, so carry on here: write the program in this "
+                                       "project and use describe_project to name it.")
+        self._handoff = {"name": " ".join(str(name).split())[:48] or UNNAMED,
+                         "summary": " ".join(str(summary).split())[:300]}
+        return (f'A new project, "{self._handoff["name"]}", will be started as soon as you stop, and the request '
+                "passed to it. Stop now: say in one short sentence that you are moving this to a new project.")
+
+    def _idle(self) -> None:
+        """The agent has stopped (on its thread): if it asked for a new project, start it and pass the request on."""
+        handoff, self._handoff = self._handoff, None
+        if handoff is None:
+            return
+        try:
+            old = self.library.current
+            text, image, kind = self._request
+            self.switch(None)
+            project = self.library.current
+            project.meta.update(name=handoff["name"], summary=handoff["summary"], updated=time.time())
+            project.save()
+            if image and (old.programs / image).is_file():
+                (project.programs / image).write_bytes((old.programs / image).read_bytes())
+            self.say(text, None, kind, stored=image,
+                     note=f'[This request was moved here from the project "{old.meta["name"]}": it is for a new '
+                          "program, so start it from scratch in this project.]")
+        except Exception as exc:
+            print(f"projects: could not start the new project: {exc}", file=sys.stderr, flush=True)
+
     def _keep(self, event: dict) -> None:
         self.library.current.add_event({k: v for k, v in event.items() if k != "n"})
 
@@ -235,11 +278,14 @@ class Workspace:
         self.session.open(project.events(), project.meta["session"])
         self._load_main()
 
-    def say(self, text: str, image: dict | None, kind: str) -> None:
-        """Pass a request, perhaps with a picture, to the agent."""
+    def say(self, text: str, image: dict | None, kind: str, *, stored: str | None = None, note: str = "") -> None:
+        """Pass a request, perhaps with a picture (sent, or already ``stored`` in the project), to the agent."""
         project, told, extra = self.library.current, text, {}
-        if image:
-            name = self._store_image(image)
+        name = self._store_image(image) if image else stored
+        self._request = (text, name, kind)
+        if note:
+            told += "\n\n" + note
+        if name:
             extra["image"] = name
             told += (f"\n\n[The person attached a picture: {name}, in your working folder. Use Read on it to see it.]"
                      f"\n{UPLOADS.get(kind, '')}")
@@ -250,7 +296,12 @@ class Workspace:
         if project.meta["name"] == UNNAMED:
             label = text or {"listing": "Program from a listing", "picture": "Picture to draw"}.get(kind, "Picture")
             project.meta["name"] = " ".join(label.split())[:48]
-            project.save()
+        if not project.meta.get("summary"):
+            project.meta["summary"] = " ".join((text or project.meta["name"]).split())[:300]
+        project.save()
+        sources = sorted(p.name for p in self.bench.programs.glob("*") if p.suffix.lower() in SOURCE_TYPES)
+        told += (f'\n\n[Current project: "{project.meta["name"]}" - {project.meta["summary"]} '
+                 f'Its files: {", ".join(sources) or "none yet"}.]')
         self.session.send(told, shown=text, **extra)
 
     def _store_image(self, image: dict) -> str:
@@ -308,7 +359,8 @@ class Workspace:
     def info(self) -> dict:
         project = self.library.current
         shared = project.meta.get("share")
-        return {"id": project.id, "name": project.meta["name"], "share": f"/play/{shared}.html" if shared else None,
+        return {"id": project.id, "name": project.meta["name"], "summary": project.meta.get("summary") or "",
+                "share": f"/play/{shared}.html" if shared else None,
                 "admin": self.is_admin, "email": self.email}
 
     def share(self) -> str:

@@ -30,12 +30,18 @@ class Project:
             self.meta = json.loads((folder / "project.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             now = time.time()
-            self.meta = {"name": UNNAMED, "created": now, "updated": now, "main": None, "session": None, "cost": 0}
+            self.meta = {"name": UNNAMED, "summary": "", "created": now, "updated": now, "main": None, "session": None,
+                         "cost": 0}
             self.save()
 
     @property
     def id(self) -> str:
         return self.folder.name
+
+    @property
+    def empty(self) -> bool:
+        """Nothing has happened in it yet: no conversation and no files."""
+        return not (self.folder / "chat.jsonl").is_file() and not any(self.programs.iterdir())
 
     def save(self) -> None:
         with self._lock:
@@ -127,7 +133,8 @@ class Project:
 
     def summary(self) -> dict:
         files = sorted(p.name for p in self.programs.glob("*") if p.suffix.lower() in SOURCE_TYPES)
-        return {"id": self.id, "name": self.meta["name"], "updated": self.meta["updated"], "files": files,
+        return {"id": self.id, "name": self.meta["name"], "summary": self.meta.get("summary") or "",
+                "updated": self.meta["updated"], "files": files,
                 "cost": round(self.meta.get("cost", 0), 4), "thumb": (self.folder / "thumb.png").is_file()}
 
 
@@ -153,6 +160,10 @@ class Library:
     # -- projects -----------------------------------------------------------
 
     def new(self) -> Project:
+        """Start a project and make it current; an empty one already there is used rather than adding another."""
+        unused = next((p for p in [self.current, *self.projects.values()] if p.empty), None) if self.projects else None
+        if unused is not None:
+            return self.select(unused.id)
         project = Project(self.root / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}")
         self.projects[project.id] = project
         return self.select(project.id)

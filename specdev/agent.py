@@ -60,7 +60,9 @@ def _schema(required: list[str], **properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": required}
 
 
-def make_tools(bench: Bench, memory: Memory | None = None) -> list:
+def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None) -> list:
+    """The workbench as tools. ``projects``, if given, has ``describe(name, summary)`` and
+    ``start(name, summary)`` (each returning text for the agent) for the project tools."""
     async def call(fn, *args) -> dict[str, Any]:
         try:
             result = await asyncio.to_thread(fn, *args)
@@ -147,6 +149,27 @@ def make_tools(bench: Bench, memory: Memory | None = None) -> list:
         return await call(bench.debug, args["file"], points, args.get("wait_seconds", 30), args.get("code") or [])
 
     tools = [run_program, read_screen, screenshot, press_keys, type_text, assemble, debug_program]
+    if projects is not None:
+        about = {"name": {"type": "string", "description": "A short title, e.g. \"Snake with sound\" (at most 48 characters)"},
+                 "summary": {"type": "string", "description": "One or two sentences on what the program is and does, "
+                                                              "for the person's project list (at most 300 characters)"}}
+
+        @tool("describe_project",
+              "Set this project's title and summary, shown in the person's list of projects. Use it once the program "
+              "has taken shape, and again when what it is changes.",
+              _schema(["name", "summary"], **about))
+        async def describe_project(args):
+            return await call(projects.describe, args["name"], args["summary"])
+
+        @tool("new_project",
+              "Move the current request to a new project of its own, when the person asks for a different program "
+              "from the one this project is about. The request is passed on to the new project as it is; after "
+              "calling this, stop without doing anything more here.",
+              _schema(["name", "summary"], **about))
+        async def new_project(args):
+            return await call(projects.start, args["name"], args["summary"])
+
+        tools += [describe_project, new_project]
     if memory is None:
         return tools
 
@@ -224,9 +247,12 @@ class Session:
                  on_event: Callable[[dict], None] | None = None,
                  events: list[dict] | None = None, resume: str | None = None,
                  memory: Memory | None = None,
-                 on_result: Callable[[str, str], dict | None] | None = None) -> None:
+                 on_result: Callable[[str, str], dict | None] | None = None,
+                 projects: Any = None, on_idle: Callable[[], None] | None = None) -> None:
         self.bench = bench
         self.memory = memory
+        self.projects = projects            # for the project tools (see make_tools)
+        self._on_idle = on_idle             # called on the agent thread when a request has finished
         self._on_result = on_result         # (tool name, tool use id) -> more fields for that result's event
         self._tool_names: dict[str, str] = {}
         self._on_event = on_event           # given every event as it happens, to keep the conversation
@@ -300,8 +326,16 @@ class Session:
             asyncio.run_coroutine_threadsafe(self._client.interrupt(), self._loop)
 
     def open(self, events: list[dict], resume: str | None) -> None:
-        """Turn to another conversation: its events so far and the agent session that goes with it."""
-        self._loop.call_soon_threadsafe(self._queue.put_nowait, (_OPEN, events, resume))
+        """Turn to another conversation: its events so far and the agent session that goes with it.
+
+        The events change at once, so a request sent straight after lands in the new conversation;
+        the agent process is changed over on the agent thread, before that request is taken up.
+        """
+        with self._lock:
+            self.events = list(events)
+            self.generation += 1
+            self._bump()
+        self._loop.call_soon_threadsafe(self._queue.put_nowait, (_OPEN, resume))
 
     def sleep(self) -> None:
         """Let go of the agent process; the next message picks the conversation up again."""
@@ -331,7 +365,7 @@ class Session:
         return str(script)
 
     def _options(self) -> ClaudeAgentOptions:
-        server = create_sdk_mcp_server(SERVER, tools=make_tools(self.bench, self.memory))
+        server = create_sdk_mcp_server(SERVER, tools=make_tools(self.bench, self.memory, self.projects))
         guard, hook = make_guard(self.bench.programs)
         notes = (self.memory.prompt() if self.memory else
                  "\n\n(There is no memory in this conversation: the remember and forget tools are not available.)")
@@ -368,10 +402,7 @@ class Session:
                 continue
             if item[0] is _OPEN:
                 await self._drop_client()
-                with self._lock:
-                    self.events, self._resume = list(item[1]), item[2]
-                    self.generation += 1
-                    self._bump()
+                self._resume = item[1]
                 continue
             text, self._request = item
             self._set_running(True)
@@ -404,6 +435,8 @@ class Session:
                     self.running = False
                     self._live = {}
                     self._bump()
+                if self._on_idle:
+                    self._on_idle()
 
     def _show_partial(self, event: dict) -> None:
         """Keep ``_live`` in step with the reply as it is written, so the page can show it growing."""

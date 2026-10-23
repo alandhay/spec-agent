@@ -22,7 +22,8 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans);
-    display: grid; grid-template-columns: 64px minmax(0, 1fr); }
+    display: grid; grid-template-columns: var(--railw, 248px) minmax(0, 1fr); }
+  body.narrow { --railw: 64px; }
   [hidden] { display: none !important; }
   @keyframes pulse { 50% { opacity: .3; } }
 
@@ -36,21 +37,65 @@
   button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   a { color: var(--dim); }
 
-  /* 1 · the project rail */
+  /* 1 · the project browser: every project, newest first, with its files; collapses to a rail of pictures */
   .rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column;
-    align-items: center; gap: 12px; padding: 16px 0; min-height: 0; overflow: hidden; }
-  .logo { display: flex; transform: skewX(-20deg); margin-bottom: 10px; flex: none; }
+    gap: 10px; padding: 14px 10px; min-height: 0; overflow: hidden; }
+  .railHead { display: flex; align-items: center; gap: 10px; padding: 0 4px; flex: none; }
+  .railHead .brand { font: 700 14px var(--grotesk); flex: 1; }
+  .railHead .collapse { border: 0; padding: 2px 6px; color: var(--muted); font-size: 14px; }
+  .railHead .collapse:hover { color: var(--text); }
+  .logo { display: flex; transform: skewX(-20deg); flex: none; }
   .logo i { width: 5px; height: 22px; }
-  .projectsRail { display: flex; flex-direction: column; align-items: center; gap: 12px; overflow-y: auto; padding: 3px 0; min-height: 0; }
-  .thumb { width: 40px; height: 30px; border-radius: 5px; padding: 0; border: 0; background: #000; overflow: hidden; flex: none;
-    opacity: .7; display: grid; place-items: center; font: 500 8px/1 var(--mono); color: var(--zx-yellow); text-transform: uppercase; }
-  .thumb:hover { opacity: 1; }
-  .thumb.current { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
+  .newProject { display: flex; align-items: center; gap: 8px; border: 1px dashed #3a3c42; color: var(--dim); padding: 6px 10px; flex: none; }
+  .newProject:hover { color: var(--text); border-color: var(--muted); }
+  .newProject b { font-size: 16px; line-height: 1; }
+  #projectFilter { background: var(--panel); border: 1px solid var(--line-2); border-radius: 7px; color: var(--text);
+    font: 12.5px var(--sans); padding: 6px 10px; flex: none; }
+  .projectsRail { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; flex: 1; margin: 0 -4px; padding: 3px 4px; }
+  .proj .row { display: flex; align-items: center; gap: 6px; border-radius: 7px; padding: 4px; }
+  .proj .row:hover { background: var(--panel); }
+  .proj.current > .row { background: var(--raised); }
+  .twisty { border: 0; padding: 0; width: 14px; flex: none; color: var(--faint); font-size: 10px; transition: transform .1s; }
+  .twisty:hover { color: var(--text); }
+  .proj.open .twisty { transform: rotate(90deg); }
+  .twisty:disabled { visibility: hidden; }
+  .open-project { display: flex; align-items: center; gap: 9px; border: 0; padding: 0; min-width: 0; flex: 1; text-align: left; }
+  .open-project .label { display: grid; min-width: 0; }
+  .open-project .label b { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .open-project .label small { color: var(--faint); font-size: 11px; white-space: nowrap; }
+  .thumb { width: 40px; height: 30px; border-radius: 5px; background: #000; overflow: hidden; flex: none;
+    opacity: .75; display: grid; place-items: center; font: 500 8px/1 var(--mono); color: var(--zx-yellow); text-transform: uppercase; }
+  .proj .row:hover .thumb { opacity: 1; }
+  .proj.current .thumb { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; display: block; }
-  .newProject { width: 40px; height: 30px; border-radius: 5px; border: 1px dashed #3a3c42; color: var(--muted); padding: 0; flex: none; }
-  .rail .spacer { flex: 1; }
-  .rail .small { font-size: 10px; color: var(--muted); border: 0; padding: 0; background: none; }
+  .pfiles { display: none; flex-direction: column; padding: 2px 0 6px 34px; }
+  .proj.open .pfiles { display: flex; }
+  .pfile { border: 0; text-align: left; font: 12px var(--mono); color: var(--muted); padding: 3px 8px; border-radius: 5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pfile:hover { background: var(--panel); color: var(--text); }
+  .pfile.on { color: var(--text); }
+  .pfile.on::before { content: "● "; color: var(--accent); }
+  .pfiles .none { color: var(--faint); font-size: 12px; padding: 3px 8px; }
+  .railNone { color: var(--faint); font-size: 12px; padding: 6px; }
+  .railFoot { display: flex; align-items: center; gap: 12px; padding: 0 4px; flex: none; }
+  .railFoot .spacer { flex: 1; }
+  .rail .small { font-size: 11px; color: var(--muted); border: 0; padding: 0; background: none; }
   .rail .small:hover { color: var(--text); }
+  .tip { position: fixed; z-index: 25; width: 280px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 9px;
+    padding: 10px 12px; box-shadow: 0 8px 24px #0008; pointer-events: none; display: grid; gap: 5px; }
+  .tip b { font-weight: 600; }
+  .tip p { margin: 0; color: var(--text-2); font-size: 13px; }
+  .tip small { color: var(--muted); font-size: 11.5px; }
+  .tip .files { font: 11.5px var(--mono); color: var(--dim); }
+  /* collapsed: only the pictures */
+  body.narrow .rail { align-items: center; padding: 16px 0; }
+  body.narrow .railHead { flex-direction: column; padding: 0; }
+  body.narrow .brand, body.narrow #projectFilter, body.narrow .open-project .label, body.narrow .twisty,
+  body.narrow .pfiles, body.narrow .newProject span, body.narrow #memoryBtn { display: none !important; }
+  body.narrow .newProject { width: 40px; height: 30px; justify-content: center; padding: 0; }
+  body.narrow .projectsRail { align-items: center; gap: 10px; margin: 0; }
+  body.narrow .proj .row { padding: 0; background: none !important; }
+  body.narrow .railFoot { flex-direction: column; padding: 0; }
   .avatar { width: 30px; height: 30px; border-radius: 50%; background: #2c3038; border: 0; padding: 0; flex: none;
     font: 600 11px/30px var(--sans); color: var(--text); text-align: center; }
   .menu { position: fixed; z-index: 15; background: var(--raised); border: 1px solid var(--line-2); border-radius: 8px;
@@ -225,14 +270,6 @@
     display: flex; flex-direction: column; overflow: hidden; }
   .sheet > h2 { margin: 0; height: 44px; flex: none; padding: 0 12px 0 16px; font-size: 14px; font-weight: 600; display: flex;
     justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); }
-  .cards { padding: 16px; overflow-y: auto; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
-  .card { background: var(--raised); border: 1px solid var(--line-2); border-radius: 12px; padding: 0; text-align: left; overflow: hidden; display: flex; flex-direction: column; }
-  .card:hover, .card.current { border-color: var(--accent); }
-  .card .shot { aspect-ratio: 4 / 3; background: #000; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
-  .card .shot img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; display: block; }
-  .card .what { padding: 8px 10px; display: grid; gap: 2px; }
-  .card .what b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card .what span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .history { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); min-height: 0; flex: 1; height: 70vh; }
   .versions { border-right: 1px solid var(--line); overflow-y: auto; }
   .versions button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 12px; font-size: 13px; }
@@ -265,10 +302,14 @@
   }
   @media (max-width: 900px) {
     body { display: block; height: auto; }
-    .rail { flex-direction: row; height: 48px; padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 4; }
-    .logo { margin: 0 6px 0 0; }
+    .rail, body.narrow .rail { flex-direction: row; align-items: center; height: 52px; padding: 0 12px; border-right: 0;
+      border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 4; }
     .logo i { height: 18px; }
-    .projectsRail { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 0 3px; }
+    .brand, .collapse, #projectFilter, .open-project .label, .twisty, .pfiles, .newProject span, #memoryBtn, .tip { display: none !important; }
+    .railHead, .railFoot { flex-direction: row; padding: 0; }
+    .newProject { width: 40px; height: 30px; justify-content: center; padding: 0; }
+    .projectsRail { flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; padding: 3px; margin: 0; gap: 10px; }
+    .proj .row { padding: 0; background: none !important; }
     .top { flex-wrap: wrap; height: auto; padding: 8px 12px; row-gap: 8px; }
     .app { display: block; }
     .content { display: flex; flex-direction: column; gap: 12px; }
@@ -283,14 +324,21 @@
 </head>
 <body>
 <nav class="rail" aria-label="Projects">
-  <div class="logo" aria-hidden="true"><i style="background:#d80000"></i><i style="background:#d8d800"></i><i style="background:#00d800"></i><i style="background:#00d8d8"></i></div>
+  <div class="railHead">
+    <div class="logo" aria-hidden="true"><i style="background:#d80000"></i><i style="background:#d8d800"></i><i style="background:#00d800"></i><i style="background:#00d8d8"></i></div>
+    <span class="brand">Projects</span>
+    <button class="collapse" id="collapseRail" title="Show only the pictures" aria-label="Collapse the project list">«</button>
+  </div>
+  <button class="newProject" id="reset" title="Start a new project, with a new conversation"><b>+</b><span>New project</span></button>
+  <input id="projectFilter" type="search" placeholder="Find a project" aria-label="Find a project">
   <div class="projectsRail" id="rail"></div>
-  <button class="newProject" id="reset" title="New project">+</button>
-  <button class="small" id="projects" title="All your projects">See all</button>
-  <div class="spacer"></div>
-  <button class="small" id="memoryBtn" title="What the agent remembers about you between conversations">Memory</button>
-  <button class="avatar" id="avatar" title="You">·</button>
+  <div class="railFoot">
+    <button class="avatar" id="avatar" title="You">·</button>
+    <span class="spacer"></span>
+    <button class="small" id="memoryBtn" title="What the agent remembers about you between conversations">Memory</button>
+  </div>
 </nav>
+<div class="tip" id="projectTip" role="tooltip" hidden></div>
 <div class="menu" id="avatarMenu" hidden>
   <div class="who" id="who">On this machine</div>
   <a id="adminLink" href="/admin.html" hidden>Admin</a>
@@ -396,12 +444,6 @@
   </main>
 </div>
 
-<div class="overlay" id="library" hidden>
-  <div class="sheet">
-    <h2>Your projects <button class="text" id="closeLibrary">Close</button></h2>
-    <div class="cards" id="cards"></div>
-  </div>
-</div>
 <div class="overlay" id="historySheet" hidden>
   <div class="sheet">
     <h2>Earlier versions <button class="text" id="closeHistory">Close</button></h2>
@@ -760,28 +802,97 @@ function showReport(report, ok) {
   $("lastReport").className = "report " + (ok ? "good" : "bad");
 }
 
-// -- the project rail ---------------------------------------------------------------------------
-const RAIL_MAX = 8;
-let railing = null;
+// -- the project browser ------------------------------------------------------------------------
+// Every project, newest first: its picture and name (click to open it), its files under it (click one to
+// open the project at that file), and, on hover, what it is. Collapses to a column of pictures.
+let railing = null, railData = null, wantFile = null;
+const railOpen = new Set();              // projects whose files are shown (for the current one: hidden, as "-id")
 function loadRail() {
   railing = railing || (async () => {
     try {
-      const data = await (await fetch("/api/projects")).json();
-      const rail = $("rail");
-      rail.replaceChildren();
-      for (const p of data.projects.slice(0, RAIL_MAX)) {
-        const b = el("button", "thumb" + (p.id === data.current ? " current" : ""));
-        b.title = p.name + " · " + ago(p.updated) + (p.cost ? " · $" + p.cost.toFixed(2) : "");
-        b.setAttribute("aria-label", p.name);
-        if (p.thumb) { const img = el("img"); img.src = "/api/thumb?id=" + p.id + "&t=" + p.updated; img.alt = ""; b.append(img); }
-        else b.textContent = p.name.split(/\s+/)[0].slice(0, 6);
-        b.onclick = () => p.id === data.current || post("/api/project/open", { id: p.id }).catch(tell);
-        rail.append(b);
-      }
-    } catch (err) { /* the rail is a convenience: try again on the next change */ }
+      railData = await (await fetch("/api/projects")).json();
+      drawRail();
+    } catch (err) { /* the list is a convenience: try again on the next change */ }
   })().finally(() => { railing = null; });
   return railing;
 }
+function drawRail() {
+  if (!railData) return;
+  const rail = $("rail"), find = $("projectFilter").value.trim().toLowerCase();
+  const shown = railData.projects.filter(p => !find ||
+    [p.name, p.summary, ...p.files].join(" ").toLowerCase().includes(find));
+  rail.replaceChildren();
+  for (const p of shown) {
+    const current = p.id === railData.current;
+    const open = current ? !railOpen.has("-" + p.id) : railOpen.has(p.id);
+    const item = el("div", "proj" + (current ? " current" : "") + (open ? " open" : ""));
+    const row = el("div", "row");
+    const twisty = el("button", "twisty", "▶");
+    twisty.disabled = !p.files.length;
+    twisty.setAttribute("aria-label", (open ? "Hide" : "Show") + " the files of " + p.name);
+    twisty.onclick = () => {
+      const key = current ? "-" + p.id : p.id;
+      railOpen.has(key) ? railOpen.delete(key) : railOpen.add(key);
+      drawRail();
+    };
+    const go = el("button", "open-project");
+    go.setAttribute("aria-label", p.name);
+    const pic = el("div", "thumb");
+    if (p.thumb) { const img = el("img"); img.src = "/api/thumb?id=" + p.id + "&t=" + p.updated; img.alt = ""; pic.append(img); }
+    else pic.textContent = p.name.split(/\s+/)[0].slice(0, 6);
+    const label = el("span", "label");
+    label.append(el("b", "", p.name), el("small", "", ago(p.updated)));
+    go.append(pic, label);
+    go.onclick = () => openProject(p.id);
+    row.append(twisty, go);
+    row.onmouseenter = () => showTip(p, row);
+    row.onmouseleave = hideTip;
+    go.onfocus = () => showTip(p, row);
+    go.onblur = hideTip;
+    const list = el("div", "pfiles");
+    for (const name of p.files) {
+      const f = el("button", "pfile" + (current && name === currentFile ? " on" : ""), name);
+      f.title = "Open " + name;
+      f.onclick = () => openProject(p.id, name);
+      list.append(f);
+    }
+    item.append(row, list);
+    rail.append(item);
+  }
+  if (!shown.length) rail.append(el("div", "railNone", find ? "No project matches." : "No projects yet."));
+}
+function openProject(id, file) {
+  hideTip();
+  if (railData && id === railData.current) {
+    if (file && !editing) { currentFile = file; pinned = true; fileStamp = {}; files(); }
+    return;
+  }
+  wantFile = file || null;
+  post("/api/project/open", { id }).catch(err => { wantFile = null; tell(err); });
+}
+function showTip(p, row) {
+  if (matchMedia("(max-width: 900px)").matches) return;
+  const tip = $("projectTip");
+  tip.replaceChildren(el("b", "", p.name));
+  if (p.summary && p.summary !== p.name) tip.append(el("p", "", p.summary));
+  if (p.files.length) tip.append(el("span", "files", p.files.join("  ")));
+  tip.append(el("small", "", "Changed " + ago(p.updated) + (p.cost ? "  ·  $" + p.cost.toFixed(2) + " so far" : "")));
+  const box = row.getBoundingClientRect(), rail = $("rail").getBoundingClientRect();
+  tip.style.left = (rail.right + 12) + "px";
+  tip.hidden = false;
+  tip.style.top = Math.max(8, Math.min(box.top, innerHeight - tip.offsetHeight - 8)) + "px";
+}
+function hideTip() { $("projectTip").hidden = true; }
+$("projectFilter").oninput = drawRail;
+$("rail").onscroll = hideTip;
+function setNarrow(on) {
+  document.body.classList.toggle("narrow", on);
+  $("collapseRail").textContent = on ? "»" : "«";
+  $("collapseRail").title = on ? "Show the project list" : "Show only the pictures";
+  try { localStorage.setItem("specdev-narrow", on ? "1" : ""); } catch (err) {}
+}
+$("collapseRail").onclick = () => setNarrow(!document.body.classList.contains("narrow"));
+try { setNarrow(localStorage.getItem("specdev-narrow") === "1"); } catch (err) {}
 
 // -- updates from the server ------------------------------------------------------------------------
 // Everything the page shows of the agent comes on one long response, a frame of JSON each time
@@ -792,13 +903,14 @@ function update(data) {
   if (replaying) {  // another project (or the first load): start the page again
     generation = data.generation; after = 0; steps = {}; group = null; explainNext = null;
     runs = []; viewingRun = null; $("backLive").hidden = true; $("runFrame").hidden = true; drawRuns(); $("lastReport").hidden = true;
-    currentFile = null; pinned = false; fileStamp = {}; edit(false);
+    currentFile = wantFile; pinned = !!wantFile; wantFile = null; fileStamp = {}; edit(false);
     $("tv").hidden = true; $("tvOff").hidden = false;
     showEmpty();
     loadRail();
   }
   project = data.project;
   if (project && document.activeElement !== $("projectRename")) $("projectName").textContent = project.name;
+  if (project) $("projectName").title = (project.summary ? project.summary + "\n\n" : "") + "Click to rename";
   shareLink = project ? project.share : null;
   $("shareLive").hidden = !shareLink;
   $("adminLink").hidden = !(project && project.admin);
@@ -906,7 +1018,7 @@ $("avatar").onclick = ev => {
   if (innerWidth <= 900) { menu.style.left = "auto"; menu.style.right = "8px"; menu.style.bottom = "auto"; menu.style.top = (r.bottom + 8) + "px"; }
 };
 addEventListener("resize", () => { $("avatarMenu").hidden = true; });
-$("menuProjects").onclick = () => $("projects").click();
+$("menuProjects").onclick = () => { setNarrow(false); $("projectFilter").focus(); };
 $("menuMemory").onclick = () => $("memoryBtn").click();
 
 // -- the composer --------------------------------------------------------------------------------
@@ -954,30 +1066,6 @@ $("stop").onclick = () => post("/api/stop").catch(tell);
 // -- the sheets ----------------------------------------------------------------------------------
 // Projects: each has its own chat, programs and place in the library.
 $("reset").onclick = () => post("/api/project/new").catch(tell);
-$("closeLibrary").onclick = () => { $("library").hidden = true; };
-$("library").onclick = ev => { if (ev.target === $("library")) $("library").hidden = true; };
-$("projects").onclick = async () => {
-  try {
-    const data = await (await fetch("/api/projects")).json();
-    const cards = $("cards");
-    cards.replaceChildren();
-    for (const p of data.projects) {
-      const card = el("button", "card" + (p.id === data.current ? " current" : ""));
-      const shot = el("div", "shot", p.thumb ? undefined : "no picture yet");
-      if (p.thumb) { const img = el("img"); img.src = "/api/thumb?id=" + p.id + "&t=" + p.updated; shot.append(img); }
-      const what = el("div", "what");
-      what.append(el("b", "", p.name),
-        el("span", "", new Date(p.updated * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
-          + (p.cost ? "  ·  $" + p.cost.toFixed(2) : "")),
-        el("span", "", p.files.length ? p.files.join(", ") : "no programs yet"));
-      card.append(shot, what);
-      card.onclick = () => post("/api/project/open", { id: p.id }).then(() => { $("library").hidden = true; }, tell);
-      cards.append(card);
-    }
-    $("library").hidden = false;
-  } catch (err) { tell(err); }
-};
-
 // History: a version of the programs is kept after each request and each save by hand. Picking one
 // shows its files, with the lines that differ from the current file marked; it can be put back.
 function lineDiff(old, now) {
@@ -1306,6 +1394,7 @@ async function files() {
       b.onclick = () => { currentFile = f.name; pinned = true; fileStamp = {}; files(); };
       tabs.append(b);
     }
+    drawRail();
     const now = sources.find(f => f.name === currentFile);
     $("projectSub").textContent = (now ? now.name + " · " : "") + "128K";
     const stem = currentFile ? currentFile.replace(/\.[^.]+$/, "") : "";

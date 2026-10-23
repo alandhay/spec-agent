@@ -286,6 +286,82 @@ def test_history_drops_the_oldest(tmp_path, monkeypatch):
     assert sorted(p.name for p in (project.folder / "history").iterdir()) == ["3", "4", "5"]
 
 
+def test_new_project_reuses_an_empty_one(tmp_path):
+    library = projects.Library(tmp_path)
+    first = library.current
+    assert library.new() is first                                # nothing in it yet: no second empty project
+    (first.programs / "a.bas").write_text("10 PRINT 1\n")
+    second = library.new()
+    assert second is not first and library.current is second
+    library.select(first.id)
+    assert library.new() is second                               # the empty one already there
+    assert {s["id"] for s in library.summaries()} == {first.id, second.id}
+
+
+def test_project_summary_is_listed(tmp_path):
+    project = Project(tmp_path / "p")
+    assert project.summary()["summary"] == ""
+    project.meta.update(summary="A snake game.")
+    assert project.summary()["summary"] == "A snake game."
+
+
+@pytest.fixture
+def local_workspace(tmp_path, monkeypatch):
+    """A workspace on your own machine whose agent records requests instead of answering them."""
+    from specdev import server
+
+    monkeypatch.setattr(server, "DATA", tmp_path)
+    monkeypatch.setattr(server, "POOL", "")
+    ws = server.Workspace("local")
+    sent = []
+    ws.session.send = lambda told, shown=None, **extra: sent.append((told, shown, extra))
+    return ws, sent
+
+
+def test_each_request_names_the_project(local_workspace):
+    ws, sent = local_workspace
+    ws.say("write a snake game", None, "")
+    told, shown, _ = sent[-1]
+    assert shown == "write a snake game"
+    assert '[Current project: "write a snake game" - write a snake game Its files: none yet.]' in told
+    assert ws.library.current.meta["summary"] == "write a snake game"
+
+
+def test_agent_describes_the_project(local_workspace):
+    ws, _ = local_workspace
+    assert "Snake" in ws.describe("  Snake   with sound ", "A snake game " * 40)
+    meta = ws.library.current.meta
+    assert meta["name"] == "Snake with sound" and len(meta["summary"]) == 300
+    assert ws.info()["summary"] == meta["summary"]
+
+
+def test_a_different_program_moves_to_a_new_project(local_workspace):
+    from specdev.bench import BenchError
+
+    ws, sent = local_workspace
+    old = ws.library.current
+    with pytest.raises(BenchError):                              # nothing here yet: carry on in this project
+        ws.start("Breakout", "A breakout game.")
+    ws._idle()
+    assert ws.library.current is old
+    (old.programs / "snake.bas").write_text("10 PRINT 1\n")
+    (old.programs / "upload-1.png").write_bytes(b"png")
+    ws.describe("Snake", "A snake game.")
+    ws.say("now a breakout game like this", None, "picture", stored="upload-1.png")
+    assert "will be started" in ws.start("Breakout", "A breakout game.")
+    generation = ws.session.generation
+    ws._idle()
+    new = ws.library.current
+    assert new is not old and new.meta["name"] == "Breakout" and new.meta["summary"] == "A breakout game."
+    assert (new.programs / "upload-1.png").read_bytes() == b"png"
+    assert ws.session.generation == generation + 1 and ws.session.events == []
+    told, shown, extra = sent[-1]
+    assert shown == "now a breakout game like this" and extra == {"image": "upload-1.png"}
+    assert 'moved here from the project "Snake"' in told and "Its files: none yet" in told
+    ws._idle()                                                   # once only
+    assert ws.library.current is new and len(sent) == 2
+
+
 # -- share links ------------------------------------------------------------------------
 
 from specdev import share  # noqa: E402

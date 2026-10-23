@@ -4,10 +4,11 @@ What the page offers beyond "type a request", and how it is stored.
 
 ## Projects
 
-A **project** is one piece of work: its program files, its conversation with the agent, and a little metadata. Everything a person does happens in their current project.
+A **project** is one program: its files, its own conversation with the agent (its own context: the agent remembers only that project's chat), and a little metadata. Everything a person does happens in their current project.
 
-- **+** in the project rail (the column of project pictures down the left of the page) starts an empty project and makes it current. The empty chat shows **four suggestions picked at random** from a pool of about thirty; they change every time.
-- A project is named after its first request (first 48 characters); until then it is "New project". Clicking the name in the top bar renames it.
+- **New project** at the top of the project browser starts an empty project, with a new conversation, and makes it current (an empty project already there is reused rather than adding another). The empty chat shows **four suggestions picked at random** from a pool of about thirty; they change every time.
+- **Asking for a different program starts a new project.** When the current project already has a program and the request is for a different one, the agent calls its `new_project(name, summary)` tool and stops; the server then starts a new project with that name and summary and passes the same request (and any picture with it) to it, and the page follows. Changes and fixes to the current program stay in its project. In a project with no program yet the tool is refused and the agent carries on there.
+- A project has a **name** and a **summary** (one or two sentences on what the program is and does). Until the agent says otherwise both come from the first request; the agent sets them with `describe_project(name, summary)` once the program has taken shape. Each request the agent gets ends with a line naming the current project, its summary and its files. Clicking the name in the top bar renames it; hovering over it shows the summary.
 - **Opening a project** from the library restores its chat history on the page, gives the agent its memory of that conversation back (the agent session is resumed), and **loads the project's program into the emulator** (the last program that was run in it), so it is on screen ready to use or change.
 - Projects cannot be switched while the agent is working (the page says so).
 - The conversation is kept on disk, so it also survives a restart or deploy of the service.
@@ -19,7 +20,7 @@ account.json  log.jsonl                 budget and the log of requests, top-ups 
 person.json                             address, first and last seen, suspended (hosted; see the admin page)
 memory.json                             the agent's notes about the person
 current                                 id of the current project
-projects/<id>/project.json              name, created, updated, main (program to load), session, cost
+projects/<id>/project.json              name, summary, created, updated, main (program to load), session, cost
 projects/<id>/chat.jsonl                the conversation: one page event per line
 projects/<id>/thumb.png                 the emulator screen when the last request finished
 projects/<id>/programs/                 the agent's working folder: sources, tapes, uploads
@@ -30,7 +31,7 @@ projects/<id>/history.jsonl, history/<n>/   earlier versions of the source files
 
 Hosted, every project is copied to `s3://<bucket>/library/<person>/<project id>/...` when a request finishes, when a file is saved by hand and when an image is uploaded. S3 is the library of record; the instance's disk is the working copy. If a person has no projects on the instance (a new or rebuilt instance) their library is fetched back from S3 the first time they appear.
 
-The project rail shows the eight most recent projects (click one to open it); its **See all** lists the library, newest first, as cards: screen thumbnail, name, when it was last changed, its program files and what it has cost. Clicking a card opens that project (see above), which is both "run it again" and "carry on working on it".
+The **project browser** down the left of the page lists every project in the library, newest first: its screen picture (its icon) and name, and under it its source files. Clicking a project opens it (see above), which is both "run it again" and "carry on working on it"; clicking one of its files opens the project with that file shown. The arrow beside a project shows or hides its files (the current project's are shown). Hovering over a project shows its name, summary, files, when it was last changed and what it has cost. **Find a project** filters the list by name, summary and file names. **«** collapses the browser to a column of pictures (remembered in the browser); on a narrow screen it is a row of pictures across the top.
 
 ## Writing programs by hand
 
@@ -63,7 +64,7 @@ Limits: PNG, JPEG, GIF or WebP; 6 MB after shrinking.
 ## API (all under the person's sign-in)
 
 ```
-GET  /api/projects                 {current, projects: [{id, name, updated, files, cost, thumb}]}
+GET  /api/projects                 {current, projects: [{id, name, summary, updated, files, cost, thumb}]}
 GET  /api/thumb?id=ID              a project's thumbnail
 POST /api/project/new              start a project and make it current
 POST /api/project/open {id}        make a project current; restores chat, loads its program
@@ -72,7 +73,7 @@ GET  /api/run-frame?project=P&id=I the screen at the end of one of the agent's r
 POST /api/file {name, text}        save a source file in the current project
 POST /api/run {name}               run a program from the current project now
 POST /api/message {text, image?, kind?}    image = {type, data (base64)}; kind = "listing" | "picture"
-GET  /api/events.stream            the page's updates; each carries {project: {id, name, share, admin}}
+GET  /api/events.stream            the page's updates; each carries {project: {id, name, summary, share, admin}}
 GET  /api/history                  {versions: [{n, at, why, files}]}, newest first
 GET  /api/history/file?n=N&name=F  a file as it was in version N
 POST /api/history/restore {n}      put version N back; {changed: [names]}
