@@ -86,11 +86,24 @@ def start(instance: str) -> None:
     sys.exit("the instance is running but not answering Systems Manager")
 
 
+NOT_SENT = ("Could not connect to the endpoint URL",)         # the request never left: always safe to send again
+CUT_OFF = ("Connection was closed", "Read timeout", "Connect timeout")  # it may have arrived: again unless it acts
+TRIES = 8
+
+
 def aws(*args: str) -> str:
-    result = subprocess.run(["aws", *args, "--output", "json", "--no-cli-pager"], capture_output=True, text=True)
-    if result.returncode:
-        sys.exit(f"aws {' '.join(args[:2])} failed:\n{result.stderr.strip()}")
-    return result.stdout
+    """Run an AWS CLI command; on an unreliable connection, try again while the network is what failed."""
+    for attempt in range(1, TRIES + 1):
+        result = subprocess.run(["aws", *args, "--output", "json", "--no-cli-pager"], capture_output=True, text=True)
+        if not result.returncode:
+            return result.stdout
+        lost = any(s in result.stderr for s in NOT_SENT) or (
+            args[:2] != ("ssm", "send-command") and any(s in result.stderr for s in CUT_OFF))
+        if not lost or attempt == TRIES:
+            break
+        print(f"aws {' '.join(args[:2])}: no connection, trying again ({attempt}/{TRIES - 1})", flush=True)
+        time.sleep(min(5 * attempt, 30))
+    sys.exit(f"aws {' '.join(args[:2])} failed:\n{result.stderr.strip()}")
 
 
 def outputs() -> dict[str, str]:
