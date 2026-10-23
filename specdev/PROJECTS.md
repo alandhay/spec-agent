@@ -32,7 +32,12 @@ projects/<id>/history.jsonl, history/<n>/   earlier versions of the source files
 
 Hosted, every project is copied to `s3://<bucket>/library/<person>/<project id>/...` when a request finishes, when a file is saved by hand and when an image is uploaded. S3 is the library of record; the instance's disk is the working copy. If a person has no projects on the instance (a new or rebuilt instance) their library is fetched back from S3 the first time they appear.
 
-The **project browser** down the left of the page lists every project in the library, newest first, one row each: its screen picture (its icon), its name, and its program's file name. Clicking a project opens it (see above), which is both "run it again" and "carry on working on it". Hovering over a project shows its name, summary, files, when it was last changed and what it has cost. **Find a project** filters the list by name, summary and file names. **«** collapses the browser to a column of pictures (remembered in the browser); on a narrow screen it is a row of pictures across the top.
+The **project browser** down the left of the page lists every project in the library, one row each: its screen picture (its icon), its name, its program's file name and when it was last used. The order is most recently used first (opening a project counts as using it). Clicking a project opens it (see above), which is both "run it again" and "carry on working on it". Hovering over a project shows its name, the agent's description, its files, when it was created and last modified, its folder and what it has cost. **Find a project** filters the list by name, description, folder and file names.
+
+- **Favourites** are listed first, under ★ Favourites.
+- **Folders** are virtual: a folder is a name a project carries (`folder` in `project.json`), and the list of folder names, in order, is `projects/_folders.json` (so a folder can be empty). Each folder is a collapsible section (which ones are collapsed is remembered in the browser); projects in none come last, under Projects. The folder button beside **Find a project** makes a folder; right-clicking a folder's heading renames or deletes it (its projects move out of it, nothing is deleted).
+- **Right-click a project** for: Open, Rename (in place; Enter saves, Esc cancels), Add to / Remove from favourites, Move to folder (any folder, no folder, or a new one), and Delete. Projects can also be dragged onto a folder, onto Favourites, or onto Projects (no folder).
+- **Deleting** asks first. Nothing is lost for good: the project's folder moves to `<data>/<person>/deleted/` and its copy in S3 to `deleted/library/<person>/<id>/`, where an administrator can bring it back; its share link is taken down. If it was the current project, the most recently used other one opens. **«** collapses the browser to a column of pictures (remembered in the browser); on a narrow screen it is a row of pictures across the top.
 
 ## Writing programs by hand
 
@@ -65,11 +70,15 @@ Limits: PNG, JPEG, GIF or WebP; 6 MB after shrinking.
 ## API (all under the person's sign-in)
 
 ```
-GET  /api/projects                 {current, projects: [{id, name, summary, updated, files, cost, thumb}]}
+GET  /api/projects                 {current, folders, projects: [{id, name, summary, created, updated, used, favourite, folder, files, cost, thumb}]}
 GET  /api/thumb?id=ID              a project's thumbnail
 POST /api/project/new              start a project and make it current
 POST /api/project/open {id}        make a project current; restores chat, loads its program
-POST /api/project/rename {name}    rename the current project
+POST /api/project/rename {name, id?}      rename a project (the current one without id)
+POST /api/project/favourite {id, on}      add to or remove from favourites
+POST /api/project/move {id, folder}       put a project in a folder ("" = none)
+POST /api/project/delete {id}             delete a project (kept in deleted/)
+POST /api/folder/new {name}, /api/folder/rename {name, to}, /api/folder/delete {name}
 GET  /api/run-frame?project=P&id=I the screen at the end of one of the agent's runs (the page's strip of runs)
 POST /api/file {name, text}        save a source file in the current project
 POST /api/run {name}               run a program from the current project now
@@ -85,4 +94,4 @@ GET  /play/<id>.html, /player/...  the shared page and the emulator (served by t
 
 ## Not included
 
-Renaming and deleting projects, working on a project together with another person, and more than one program "slot" per project (a project can hold several files; the one last run is the one loaded).
+Working on a project together with another person, and more than one program "slot" per project (a project can hold several files; the one last run is the one loaded).

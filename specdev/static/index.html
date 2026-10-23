@@ -69,6 +69,37 @@
   .proj.current .thumb { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; display: block; }
   .railNone { color: var(--faint); font-size: 12px; padding: 6px; }
+  .railTools { display: flex; gap: 6px; flex: none; }
+  .railTools #projectFilter { flex: 1; min-width: 0; }
+  #newFolder { padding: 0 9px; color: var(--muted); display: grid; place-items: center; }
+  #newFolder:hover { color: var(--text); border-color: var(--muted); }
+  #newFolder svg { width: 16px; height: 16px; }
+  .sect { flex-shrink: 0; border-radius: 7px; }
+  .sect-head { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 5px; padding: 8px 6px 4px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); text-align: left; }
+  .sect-head:hover { color: var(--text); }
+  .sect-head .caret { font-size: 9px; width: 10px; transition: transform .1s; }
+  .sect.closed .caret { transform: rotate(-90deg); }
+  .sect-head .count { margin-left: auto; color: var(--faint); letter-spacing: 0; }
+  .sect.closed > .proj { display: none; }
+  .sect.drop { background: #ffd4000f; outline: 1px dashed var(--accent); }
+  .sect .none { color: var(--faint); font-size: 12px; padding: 2px 8px 6px 22px; }
+  .proj.dragging { opacity: .4; }
+  .open-project .label b .star { color: var(--accent); font-weight: 400; margin-right: 5px; }
+  .renameInput { font: 500 13px var(--sans); background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+    border-radius: 5px; padding: 1px 5px; width: 100%; min-width: 0; }
+  .tip .dates { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; font-size: 11.5px; color: var(--muted); }
+  .tip .dates span:nth-child(odd) { color: var(--faint); }
+  .menu .sep { height: 1px; background: var(--line); margin: 4px 0; }
+  .menu .head { font-size: 11px; color: var(--faint); padding: 4px 8px 2px; text-transform: uppercase; letter-spacing: .6px; }
+  .menu .indent { padding-left: 20px; }
+  .menu .danger { color: var(--bad-text); }
+  .ask { width: min(420px, 100%); }
+  .ask .askBody { padding: 16px; display: grid; gap: 12px; }
+  .ask p { margin: 0; color: var(--text-2); }
+  .ask input { font: 14px var(--sans); background: var(--raised); color: var(--text); border: 1px solid var(--line-2); border-radius: 7px; padding: 8px 10px; }
+  .ask .bar { display: flex; justify-content: flex-end; gap: 8px; }
+  .ask .danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
   .railFoot { display: flex; align-items: center; gap: 12px; padding: 0 4px; flex: none; }
   .railFoot .spacer { flex: 1; }
   .rail .small { font-size: 11px; color: var(--muted); border: 0; padding: 0; background: none; }
@@ -83,7 +114,9 @@
   body.narrow .rail { align-items: center; padding: 16px 0; }
   body.narrow .railHead { flex-direction: column; padding: 0; }
   body.narrow .brand, body.narrow #projectFilter, body.narrow .open-project .label,
-  body.narrow .newProject span, body.narrow #memoryBtn { display: none !important; }
+  body.narrow .newProject span, body.narrow #memoryBtn, body.narrow .sect-head, body.narrow #newFolder,
+  body.narrow .sect .none { display: none !important; }
+  body.narrow .sect.closed > .proj { display: block; }
   body.narrow .newProject { width: 40px; height: 30px; justify-content: center; padding: 0; }
   body.narrow .projectsRail { align-items: center; gap: 10px; margin: 0; }
   body.narrow .proj .row { padding: 0; background: none !important; }
@@ -301,7 +334,9 @@
     .rail, body.narrow .rail { flex-direction: row; align-items: center; height: 52px; padding: 0 12px; border-right: 0;
       border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 4; }
     .logo i { height: 18px; }
-    .brand, .collapse, #projectFilter, .open-project .label, .newProject span, #memoryBtn, .tip { display: none !important; }
+    .brand, .collapse, #projectFilter, .open-project .label, .newProject span, #memoryBtn, .tip, .sect-head, #newFolder,
+    .sect .none { display: none !important; }
+    .sect, .sect.closed > .proj { display: contents; }
     .railHead, .railFoot { flex-direction: row; padding: 0; }
     .newProject { width: 40px; height: 30px; justify-content: center; padding: 0; }
     .projectsRail { flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; padding: 3px; margin: 0; gap: 10px; }
@@ -326,7 +361,10 @@
     <button class="collapse" id="collapseRail" title="Show only the pictures" aria-label="Collapse the project list">«</button>
   </div>
   <button class="newProject" id="reset" title="Start a new project, with a new conversation"><b>+</b><span>New project</span></button>
-  <input id="projectFilter" type="search" placeholder="Find a project" aria-label="Find a project">
+  <div class="railTools">
+    <input id="projectFilter" type="search" placeholder="Find a project" aria-label="Find a project">
+    <button id="newFolder" title="New folder" aria-label="New folder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.5 4.5v8h13v-7h-6l-1.5-1.5h-5.5z"/><path d="M8 7.5v3.5M6.25 9.25h3.5"/></svg></button>
+  </div>
   <div class="projectsRail" id="rail"></div>
   <div class="railFoot">
     <button class="avatar" id="avatar" title="You">·</button>
@@ -335,6 +373,7 @@
   </div>
 </nav>
 <div class="tip" id="projectTip" role="tooltip" hidden></div>
+<div class="menu" id="projectMenu" role="menu" hidden></div>
 <div class="menu" id="avatarMenu" hidden>
   <div class="who" id="who">On this machine</div>
   <a id="adminLink" href="/admin.html" hidden>Admin</a>
@@ -463,6 +502,16 @@
       <div class="note"><span></span>
         <button id="shareStop" hidden>Stop sharing</button>
         <button class="primary" id="shareGo"></button></div>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="askBox" hidden>
+  <div class="sheet ask" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <h2 id="askTitle"></h2>
+    <div class="askBody">
+      <p id="askText" hidden></p>
+      <input id="askInput" hidden>
+      <div class="bar"><button id="askCancel">Cancel</button><button class="primary" id="askOk">OK</button></div>
     </div>
   </div>
 </div>
@@ -803,9 +852,12 @@ function showReport(report, ok) {
 }
 
 // -- the project browser ------------------------------------------------------------------------
-// Every project (one program each), newest first: its picture, name and program (click to open it), and,
-// on hover, what it is. Collapses to a column of pictures.
-let railing = null, railData = null;
+// Every project (one program each), most recently used first: Favourites at the top, then each folder (a
+// name a project carries; collapsible), then the projects in none. Click a project to open it; hover for what
+// it is; right-click for rename, favourite, move to a folder and delete; drag one onto a folder or Favourites.
+// Collapses to a column of pictures.
+let railing = null, railData = null, dragged = null;
+const closedFolders = new Set((() => { try { return JSON.parse(localStorage.getItem("specdev-closed") || "[]"); } catch (err) { return []; } })());
 function loadRail() {
   railing = railing || (async () => {
     try {
@@ -815,46 +867,210 @@ function loadRail() {
   })().finally(() => { railing = null; });
   return railing;
 }
+async function arrange(path, body) {         // a change to the list, then the list again
+  try { await post(path, body); } catch (err) { tell(err); }
+  await loadRail();
+}
 function drawRail() {
   if (!railData) return;
   const rail = $("rail"), find = $("projectFilter").value.trim().toLowerCase();
-  const shown = railData.projects.filter(p => !find ||
-    [p.name, p.summary, ...p.files].join(" ").toLowerCase().includes(find));
+  const folders = railData.folders || [];
   rail.replaceChildren();
-  for (const p of shown) {
-    const item = el("div", "proj" + (p.id === railData.current ? " current" : ""));
-    const row = el("div", "row");
-    const go = el("button", "open-project");
-    go.setAttribute("aria-label", p.name);
-    const pic = el("div", "thumb");
-    if (p.thumb) { const img = el("img"); img.src = "/api/thumb?id=" + p.id + "&t=" + p.updated; img.alt = ""; pic.append(img); }
-    else pic.textContent = p.name.split(/\s+/)[0].slice(0, 6);
-    const label = el("span", "label");
-    const program = p.files.find(f => /\.bas$/i.test(f));
-    label.append(el("b", "", p.name), el("small", "", (program ? program + "  ·  " : "") + ago(p.updated)));
-    go.append(pic, label);
-    go.onclick = () => openProject(p.id);
-    row.append(go);
-    row.onmouseenter = () => showTip(p, row);
-    row.onmouseleave = hideTip;
-    go.onfocus = () => showTip(p, row);
-    go.onblur = hideTip;
-    item.append(row);
-    rail.append(item);
+  if (find) {
+    const found = railData.projects.filter(p => [p.name, p.summary, p.folder, ...p.files].join(" ").toLowerCase().includes(find));
+    found.forEach(p => rail.append(projectRow(p)));
+    if (!found.length) rail.append(el("div", "railNone", "No project matches."));
+    return;
   }
-  if (!shown.length) rail.append(el("div", "railNone", find ? "No project matches." : "No projects yet."));
+  const favourites = railData.projects.filter(p => p.favourite);
+  const loose = railData.projects.filter(p => !p.favourite && !folders.includes(p.folder));
+  if (favourites.length) rail.append(section("★ Favourites", favourites, { favourite: true }));
+  for (const name of folders) rail.append(section(name, railData.projects.filter(p => !p.favourite && p.folder === name), { folder: name }));
+  if (folders.length || favourites.length) rail.append(section("Projects", loose, { loose: true }));
+  else loose.forEach(p => rail.append(projectRow(p)));
+  if (!railData.projects.length) rail.append(el("div", "railNone", "No projects yet."));
+}
+function section(title, list, kind) {
+  const box = el("div", "sect" + (kind.folder && closedFolders.has(kind.folder) ? " closed" : ""));
+  const head = el("button", "sect-head");
+  head.append(el("span", "caret", "▼"), el("span", "", title), el("span", "count", String(list.length)));
+  head.onclick = () => {
+    const key = kind.folder || title;
+    closedFolders.has(key) ? closedFolders.delete(key) : closedFolders.add(key);
+    try { localStorage.setItem("specdev-closed", JSON.stringify([...closedFolders])); } catch (err) {}
+    box.classList.toggle("closed");
+  };
+  if (closedFolders.has(kind.folder || title)) box.classList.add("closed");
+  if (kind.folder) head.oncontextmenu = ev => { ev.preventDefault(); folderMenu(kind.folder, ev.clientX, ev.clientY); };
+  // Dropping a project here files it: Favourites pins it; a folder (or Projects, for none) moves it there.
+  box.ondragover = ev => { if (dragged) { ev.preventDefault(); box.classList.add("drop"); } };
+  box.ondragleave = ev => { if (!box.contains(ev.relatedTarget)) box.classList.remove("drop"); };
+  box.ondrop = async ev => {
+    ev.preventDefault(); box.classList.remove("drop");
+    const p = dragged; dragged = null;
+    if (!p) return;
+    if (kind.favourite) return arrange("/api/project/favourite", { id: p.id, on: true });
+    if (p.favourite) await post("/api/project/favourite", { id: p.id, on: false }).catch(tell);
+    arrange("/api/project/move", { id: p.id, folder: kind.folder || "" });
+  };
+  box.append(head);
+  list.forEach(p => box.append(projectRow(p)));
+  if (!list.length && kind.folder) box.append(el("div", "none", "Empty: drag projects here"));
+  return box;
+}
+function projectRow(p) {
+  const item = el("div", "proj" + (p.id === railData.current ? " current" : ""));
+  const row = el("div", "row");
+  const go = el("button", "open-project");
+  go.setAttribute("aria-label", p.name);
+  const pic = el("div", "thumb");
+  if (p.thumb) { const img = el("img"); img.src = "/api/thumb?id=" + p.id + "&t=" + p.updated; img.alt = ""; pic.append(img); }
+  else pic.textContent = p.name.split(/\s+/)[0].slice(0, 6);
+  const label = el("span", "label");
+  const program = p.files.find(f => /\.bas$/i.test(f));
+  const name = el("b", "", p.name);
+  if (p.favourite) name.prepend(el("span", "star", "★"));      // first, so a long name cut short keeps it
+  label.append(name, el("small", "", (program ? program + "  ·  " : "") + ago(p.used)));
+  go.append(pic, label);
+  go.onclick = () => openProject(p.id);
+  go.oncontextmenu = ev => { ev.preventDefault(); projectMenu(p, ev.clientX, ev.clientY); };
+  row.append(go);
+  row.onmouseenter = () => showTip(p, row);
+  row.onmouseleave = hideTip;
+  go.onfocus = () => showTip(p, row);
+  go.onblur = hideTip;
+  item.draggable = true;
+  item.ondragstart = ev => { dragged = p; hideTip(); item.classList.add("dragging"); ev.dataTransfer.setData("text/plain", p.name); };
+  item.ondragend = () => { dragged = null; item.classList.remove("dragging"); };
+  item.project = p;
+  item.append(row);
+  return item;
 }
 function openProject(id) {
   hideTip();
   if (railData && id !== railData.current) post("/api/project/open", { id }).catch(tell);
 }
+
+// The right-click menus.
+function showMenu(items, x, y) {
+  const menu = $("projectMenu");
+  menu.replaceChildren();
+  for (const it of items) {
+    if (it === "-") { menu.append(el("div", "sep")); continue; }
+    if (it.head) { menu.append(el("div", "head", it.head)); continue; }
+    const b = el("button", it.cls || "", it.label);
+    b.setAttribute("role", "menuitem");
+    b.onclick = () => { hideMenu(); it.run(); };
+    menu.append(b);
+  }
+  hideTip();
+  menu.hidden = false;
+  menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 8) + "px";
+  menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + "px";
+  menu.style.bottom = "auto";
+  (menu.querySelector("button") || menu).focus();
+}
+function hideMenu() { $("projectMenu").hidden = true; }
+document.addEventListener("mousedown", ev => { if (!$("projectMenu").contains(ev.target)) hideMenu(); });
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") hideMenu(); });
+$("rail").addEventListener("scroll", hideMenu);
+function projectMenu(p, x, y) {
+  const folders = railData.folders || [];
+  const items = [];
+  if (p.id !== railData.current) items.push({ label: "Open", run: () => openProject(p.id) });
+  items.push({ label: "Rename", run: () => renameInPlace(p) });
+  items.push({ label: p.favourite ? "Remove from favourites" : "Add to favourites",
+               run: () => arrange("/api/project/favourite", { id: p.id, on: !p.favourite }) });
+  items.push("-", { head: "Move to folder" });
+  for (const f of folders) items.push({ label: (p.folder === f ? "✓ " : "") + f, cls: "indent",
+                                        run: () => arrange("/api/project/move", { id: p.id, folder: f }) });
+  if (p.folder) items.push({ label: "No folder", cls: "indent", run: () => arrange("/api/project/move", { id: p.id, folder: "" }) });
+  items.push({ label: "New folder…", cls: "indent", run: async () => {
+    const name = await ask("New folder", { value: "", ok: "Create" });
+    if (!name) return;
+    try { await post("/api/folder/new", { name }); } catch (err) { return tell(err); }
+    arrange("/api/project/move", { id: p.id, folder: name.trim().replace(/\s+/g, " ") });
+  } });
+  items.push("-", { label: "Delete…", cls: "danger", run: () => deleteProject(p) });
+  showMenu(items, x, y);
+}
+function folderMenu(name, x, y) {
+  showMenu([
+    { label: "Rename folder", run: async () => {
+      const to = await ask("Rename folder", { value: name, ok: "Rename" });
+      if (to && to !== name) arrange("/api/folder/rename", { name, to });
+    } },
+    { label: "Delete folder…", cls: "danger", run: async () => {
+      const yes = await ask("Delete the folder " + name + "?", { text: "The projects in it are kept; they move out of the folder.", ok: "Delete folder", danger: true });
+      if (yes) arrange("/api/folder/delete", { name });
+    } },
+  ], x, y);
+}
+$("newFolder").onclick = async () => {
+  const name = await ask("New folder", { value: "", ok: "Create" });
+  if (name) arrange("/api/folder/new", { name });
+};
+function renameInPlace(p) {
+  const item = [...$("rail").querySelectorAll(".proj")].find(n => n.project && n.project.id === p.id);
+  const label = item && item.querySelector(".label b");
+  if (!label || document.body.classList.contains("narrow")) {   // no room to edit in place: ask instead
+    return ask("Rename project", { value: p.name, ok: "Rename" }).then(name => name && arrange("/api/project/rename", { id: p.id, name }));
+  }
+  const field = el("input", "renameInput");
+  field.value = p.name; field.maxLength = 48;
+  label.replaceWith(field);
+  field.focus(); field.select();
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    const name = field.value.trim();
+    if (save && name && name !== p.name) arrange("/api/project/rename", { id: p.id, name }); else drawRail();
+  };
+  field.onkeydown = ev => { ev.stopPropagation(); if (ev.key === "Enter") finish(true); if (ev.key === "Escape") finish(false); };
+  field.onblur = () => finish(true);
+  field.onclick = ev => ev.stopPropagation();
+}
+async function deleteProject(p) {
+  const yes = await ask("Delete " + p.name + "?", {
+    text: "Its program, pictures and conversation are removed from your projects." + (p.id === railData.current ? " Another project opens in its place." : ""),
+    ok: "Delete", danger: true });
+  if (yes) arrange("/api/project/delete", { id: p.id });
+}
+
+// A small dialog in the page: a question with OK/Cancel, or a name to type. Resolves to the name, true, or null.
+let asking = null;
+function ask(title, { value = null, text = "", ok = "OK", danger = false } = {}) {
+  if (asking) asking(null);
+  $("askTitle").textContent = title;
+  $("askText").textContent = text; $("askText").hidden = !text;
+  const field = $("askInput");
+  field.hidden = value === null; field.value = value || "";
+  $("askOk").textContent = ok; $("askOk").className = danger ? "danger" : "primary";
+  $("askBox").hidden = false;
+  (value === null ? $("askOk") : field).focus();
+  if (value !== null) field.select();
+  return new Promise(done => {
+    asking = answer => { asking = null; $("askBox").hidden = true; done(answer); };
+    $("askOk").onclick = () => asking(value === null ? true : (field.value.trim() || null));
+    $("askCancel").onclick = () => asking(null);
+    $("askBox").onclick = ev => { if (ev.target === $("askBox")) asking(null); };
+    field.onkeydown = ev => { if (ev.key === "Enter") $("askOk").click(); };
+    $("askBox").onkeydown = ev => { if (ev.key === "Escape") asking(null); };
+  });
+}
+
+const when = t => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 function showTip(p, row) {
-  if (matchMedia("(max-width: 900px)").matches) return;
+  if (matchMedia("(max-width: 900px)").matches || !$("projectMenu").hidden || dragged) return;
   const tip = $("projectTip");
-  tip.replaceChildren(el("b", "", p.name));
-  if (p.summary && p.summary !== p.name) tip.append(el("p", "", p.summary));
+  tip.replaceChildren(el("b", "", p.name + (p.favourite ? "  ★" : "")));
+  tip.append(el("p", "", p.summary && p.summary !== p.name ? p.summary : "No description yet: the agent writes one when it builds the program."));
   if (p.files.length) tip.append(el("span", "files", p.files.join("  ")));
-  tip.append(el("small", "", "Changed " + ago(p.updated) + (p.cost ? "  ·  $" + p.cost.toFixed(2) + " so far" : "")));
+  const dates = el("div", "dates");
+  dates.append(el("span", "", "Created"), el("span", "", when(p.created)), el("span", "", "Modified"), el("span", "", when(p.updated)));
+  if (p.folder) dates.append(el("span", "", "Folder"), el("span", "", p.folder));
+  if (p.cost) dates.append(el("span", "", "Cost"), el("span", "", "$" + p.cost.toFixed(2)));
+  tip.append(dates);
   const box = row.getBoundingClientRect(), rail = $("rail").getBoundingClientRect();
   tip.style.left = (rail.right + 12) + "px";
   tip.hidden = false;

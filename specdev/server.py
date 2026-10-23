@@ -186,14 +186,62 @@ class Workspace:
         (project.folder / "runs" / f"{tool_id}.png").write_bytes(png)
         return {"frame": f"/api/run-frame?project={project.id}&id={tool_id}"}
 
-    def rename(self, name: str) -> None:
+    def _project(self, project_id: str | None):
+        """A project of this person's by its id (the current one for None)."""
+        if project_id is None:
+            return self.library.current
+        project = self.library.projects.get(str(project_id))
+        if project is None:
+            raise Refused("That project is not in your library.")
+        return project
+
+    def rename(self, name: str, project_id: str | None = None) -> None:
         name = " ".join(str(name).split())[:48]
         if not name:
             raise Refused("Give the project a name.")
-        project = self.library.current
+        project = self._project(project_id)
         project.meta.update(name=name, updated=time.time())
         project.save()
         self.library.publish(project)
+
+    # -- arranging projects: favourites, folders, deleting (the project browser) ----------
+
+    def favourite(self, project_id: str, on: bool) -> None:
+        self.library.favourite(self._project(project_id).id, on)
+
+    def move(self, project_id: str, folder: str) -> None:
+        try:
+            self.library.move(self._project(project_id).id, str(folder))
+        except KeyError:
+            raise Refused("There is no such folder.") from None
+
+    def folder(self, action: str, name: str, to: str = "") -> None:
+        name, to = " ".join(str(name).split())[:40], " ".join(str(to).split())[:40]
+        if not name or (action == "rename" and not to):
+            raise Refused("Give the folder a name.")
+        try:
+            if action == "new":
+                self.library.add_folder(name)
+            elif action == "rename":
+                self.library.rename_folder(name, to)
+            else:
+                self.library.delete_folder(name)
+        except KeyError:
+            raise Refused("There is no such folder.") from None
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+
+    def delete_project(self, project_id: str) -> None:
+        """Delete a project (kept in deleted/ for an administrator); its share link is taken down."""
+        project = self._project(project_id)
+        current = project is self.library.current
+        if current and self.session.running:
+            raise Refused("The agent is working on this project. Stop it, or wait, before deleting it.")
+        if project.meta.get("share"):
+            SHARES.withdraw(project.meta["share"])
+        now = self.library.delete(project.id)
+        if current:
+            self._opened(now)
 
     # -- the agent's project tools (see agent.make_tools) -------------------------
 
@@ -271,7 +319,10 @@ class Workspace:
             raise Refused("The agent is still working. Stop it, or wait for it to finish, before changing project.")
         if project_id is not None and project_id not in self.library.projects:
             raise Refused("That project is not in your library.")
-        project = self.library.new() if project_id is None else self.library.select(project_id)
+        self._opened(self.library.new() if project_id is None else self.library.select(project_id))
+
+    def _opened(self, project) -> None:
+        """Put the workbench onto ``project``, now the current one: its programs, conversation and program."""
         self.bench.blank()
         self.bench.programs, self.bench.last_run = project.programs, None
         self.edited.clear()
@@ -702,7 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/files":
                 return self._json(200, ws.files())
             if url.path == "/api/projects":
-                return self._json(200, {"current": ws.library.current.id, "projects": ws.library.summaries()})
+                return self._json(200, {"current": ws.library.current.id, "projects": ws.library.summaries(),
+                                        "folders": ws.library.folders})
             if url.path == "/api/run-frame":
                 project = ws.library.projects.get(query.get("project", ""))
                 ident = query.get("id", "")
@@ -832,7 +884,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/project/new":
                 ws.switch(None)
             elif path == "/api/project/rename":
-                ws.rename(str(body.get("name", "")))
+                ws.rename(str(body.get("name", "")), body.get("id"))
+            elif path == "/api/project/favourite":
+                ws.favourite(str(body.get("id", "")), bool(body.get("on")))
+            elif path == "/api/project/move":
+                ws.move(str(body.get("id", "")), str(body.get("folder", "")))
+            elif path == "/api/project/delete":
+                ws.delete_project(str(body.get("id", "")))
+            elif path in ("/api/folder/new", "/api/folder/rename", "/api/folder/delete"):
+                ws.folder(path.rsplit("/", 1)[1], str(body.get("name", "")), str(body.get("to", "")))
             elif path == "/api/project/open":
                 ws.switch(str(body.get("id", "")))
             elif path == "/api/file":

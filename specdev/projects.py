@@ -20,6 +20,8 @@ SOURCE_TYPES = (".bas", ".asm", ".inc")
 UNNAMED = "New project"
 MAX_VERSIONS = 50                  # versions kept per project; the oldest go first
 EARLIER = "Earlier programs"       # the name of the project made from programs from before there were projects
+FOLDERS = "_folders.json"          # in the projects folder: the person's folder names, in their order
+MAX_FOLDERS = 50
 
 
 def title_of(file_name: str) -> str:
@@ -181,9 +183,12 @@ class Project:
 
     def summary(self) -> dict:
         files = sorted(p.name for p in self.programs.glob("*") if p.suffix.lower() in SOURCE_TYPES)
-        return {"id": self.id, "name": self.meta["name"], "summary": self.meta.get("summary") or "",
-                "updated": self.meta["updated"], "files": files,
-                "cost": round(self.meta.get("cost", 0), 4), "thumb": (self.folder / "thumb.png").is_file()}
+        meta = self.meta
+        return {"id": self.id, "name": meta["name"], "summary": meta.get("summary") or "",
+                "created": meta.get("created", meta["updated"]), "updated": meta["updated"],
+                "used": max(meta.get("used", 0), meta["updated"]), "favourite": bool(meta.get("favourite")),
+                "folder": meta.get("folder") or "", "files": files,
+                "cost": round(meta.get("cost", 0), 4), "thumb": (self.folder / "thumb.png").is_file()}
 
 
 class Library:
@@ -205,13 +210,18 @@ class Library:
         except OSError:
             wanted = ""
         newest = max(self.projects.values(), key=lambda p: p.meta["updated"], default=None)
+        try:
+            self.folders = [str(f) for f in json.loads((self.root / FOLDERS).read_text(encoding="utf-8"))]
+        except (OSError, ValueError, TypeError):
+            self.folders = []
         self.current = self.projects.get(wanted) or newest or self.new()
 
     # -- projects -----------------------------------------------------------
 
     def new(self) -> Project:
         """Start a project and make it current; an empty one already there is used rather than adding another."""
-        unused = next((p for p in [self.current, *self.projects.values()] if p.empty), None) if self.projects else None
+        first = [self.current] if self.projects and getattr(self, "current", None) in self.projects.values() else []
+        unused = next((p for p in [*first, *self.projects.values()] if p.empty), None)
         if unused is not None:
             return self.select(unused.id)
         project = Project(self.root / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}")
@@ -220,11 +230,91 @@ class Library:
 
     def select(self, project_id: str) -> Project:
         self.current = self.projects[project_id]
+        self.current.meta["used"] = time.time()        # the list is in order of use
+        self.current.save()
         (self.home / "current").write_text(self.current.id)
         return self.current
 
     def summaries(self) -> list[dict]:
-        return sorted((p.summary() for p in self.projects.values()), key=lambda s: s["updated"], reverse=True)
+        return sorted((p.summary() for p in self.projects.values()), key=lambda s: s["used"], reverse=True)
+
+    # -- arranging: favourites, folders, deleting ------------------------------------
+    # A folder is only a name a project carries (meta "folder"); the list of names is kept
+    # so that a folder can exist while empty, and in the person's order.
+
+    def favourite(self, project_id: str, on: bool) -> None:
+        project = self.projects[project_id]
+        project.meta["favourite"] = bool(on)
+        project.save()
+        self.publish(project)
+
+    def move(self, project_id: str, folder: str) -> None:
+        """Put a project in a folder ("" = in none)."""
+        if folder and folder not in self.folders:
+            raise KeyError(folder)
+        project = self.projects[project_id]
+        project.meta["folder"] = folder
+        project.save()
+        self.publish(project)
+
+    def add_folder(self, name: str) -> None:
+        if name in self.folders:
+            raise ValueError(f"There is already a folder called {name}.")
+        if len(self.folders) >= MAX_FOLDERS:
+            raise ValueError(f"{MAX_FOLDERS} folders is the most there can be.")
+        self.folders.append(name)
+        self._save_folders()
+
+    def rename_folder(self, name: str, to: str) -> None:
+        if name not in self.folders:
+            raise KeyError(name)
+        if to != name and to in self.folders:
+            raise ValueError(f"There is already a folder called {to}.")
+        self.folders[self.folders.index(name)] = to
+        self._save_folders()
+        for project in self.projects.values():
+            if project.meta.get("folder") == name:
+                project.meta["folder"] = to
+                project.save()
+                self.publish(project)
+
+    def delete_folder(self, name: str) -> None:
+        """Remove a folder; the projects in it stay, in no folder."""
+        if name not in self.folders:
+            raise KeyError(name)
+        self.folders.remove(name)
+        self._save_folders()
+        for project in self.projects.values():
+            if project.meta.get("folder") == name:
+                project.meta["folder"] = ""
+                project.save()
+                self.publish(project)
+
+    def _save_folders(self) -> None:
+        (self.root / FOLDERS).write_text(json.dumps(self.folders), encoding="utf-8")
+        if self.bucket:
+            threading.Thread(target=self._publish_file, args=(self.root / FOLDERS, f"{self.prefix}/{FOLDERS}"),
+                             daemon=True, name="specdev-library").start()
+
+    def delete(self, project_id: str) -> Project:
+        """Delete a project and return the current one (another, if it was this one).
+
+        Nothing is lost for good: the folder goes to deleted/ beside the projects, and in S3
+        to deleted/<library prefix>/, where an administrator can bring it back.
+        """
+        project = self.projects.pop(project_id)
+        bin_ = self.home / "deleted"
+        bin_.mkdir(exist_ok=True)
+        target = bin_ / project.id
+        if target.exists():
+            target = bin_ / f"{project.id}-{int(time.time())}"
+        shutil.move(str(project.folder), str(target))
+        if self.bucket:
+            threading.Thread(target=self._bin, args=(project.id,), daemon=True, name="specdev-library").start()
+        if self.current is project:
+            others = sorted(self.projects.values(), key=lambda p: p.summary()["used"], reverse=True)
+            return self.select(others[0].id) if others else self.new()
+        return self.current
 
     def _adopt(self, old: Path) -> None:
         """Programs from before there were projects become a project of their own."""
@@ -328,6 +418,30 @@ class Library:
                     self._sent.pop(key, None)
             except Exception as exc:
                 print(f"library: could not remove files of {project.id}: {exc}", file=sys.stderr, flush=True)
+
+    def _publish_file(self, path: Path, key: str) -> None:
+        with self._publishing:
+            try:
+                self._client().upload_file(str(path), self.bucket, key)
+            except Exception as exc:
+                print(f"library: could not publish {key}: {exc}", file=sys.stderr, flush=True)
+
+    def _bin(self, project_id: str) -> None:
+        """Move a deleted project's copy in S3 to deleted/<prefix>/<id>/."""
+        with self._publishing:
+            try:
+                s3 = self._client()
+                keys = [item["Key"] for page in s3.get_paginator("list_objects_v2").paginate(
+                            Bucket=self.bucket, Prefix=f"{self.prefix}/{project_id}/") for item in page.get("Contents", [])]
+                for key in keys:
+                    s3.copy_object(Bucket=self.bucket, Key=f"deleted/{key}", CopySource={"Bucket": self.bucket, "Key": key})
+                for start in range(0, len(keys), 1000):
+                    s3.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in keys[start:start + 1000]],
+                                                                  "Quiet": True})
+                for key in keys:
+                    self._sent.pop(key, None)
+            except Exception as exc:
+                print(f"library: could not move {project_id} to deleted/: {exc}", file=sys.stderr, flush=True)
 
     def _fetch(self) -> None:
         """Bring this person's library back from S3 (a new or rebuilt instance)."""

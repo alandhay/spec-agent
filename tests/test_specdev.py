@@ -384,6 +384,71 @@ def test_earlier_programs_are_named_after_the_one_they_keep(tmp_path):
     assert library.projects["p1-spirograph"].meta["name"] == "Spirograph"
 
 
+def test_projects_are_listed_by_use_with_dates(tmp_path):
+    library = projects.Library(tmp_path)
+    first = library.current
+    (first.programs / "a.bas").write_text("10 PRINT 1\n")
+    second = library.new()
+    (second.programs / "b.bas").write_text("10 PRINT 2\n")
+    assert [s["id"] for s in library.summaries()] == [second.id, first.id]
+    time.sleep(0.01)
+    library.select(first.id)                                     # opening it counts as using it
+    listed = library.summaries()
+    assert [s["id"] for s in listed] == [first.id, second.id]
+    assert listed[0]["created"] <= listed[0]["updated"] <= listed[0]["used"]
+
+
+def test_favourites_and_folders(tmp_path):
+    library = projects.Library(tmp_path)
+    project = library.current
+    library.favourite(project.id, True)
+    library.add_folder("Games")
+    with pytest.raises(ValueError):
+        library.add_folder("Games")
+    library.move(project.id, "Games")
+    with pytest.raises(KeyError):
+        library.move(project.id, "Nowhere")
+    library.rename_folder("Games", "Arcade")
+    again = projects.Library(tmp_path)                           # all of it is kept
+    assert again.folders == ["Arcade"]
+    assert again.summaries()[0] == {**again.summaries()[0], "favourite": True, "folder": "Arcade"}
+    again.delete_folder("Arcade")
+    assert again.folders == [] and again.projects[project.id].meta["folder"] == ""
+
+
+def test_deleting_a_project_keeps_a_copy_and_opens_another(tmp_path):
+    library = projects.Library(tmp_path)
+    first = library.current
+    (first.programs / "a.bas").write_text("10 PRINT 1\n")
+    second = library.new()
+    (second.programs / "b.bas").write_text("10 PRINT 2\n")
+    assert library.delete(first.id) is second                    # not the current one: nothing else changes
+    assert (tmp_path / "deleted" / first.id / "programs" / "a.bas").is_file()
+    now = library.delete(second.id)                              # the current one: another (here a new) one opens
+    assert library.current is now and now.id not in (first.id, second.id) and list(library.projects) == [now.id]
+
+
+def test_workspace_arranges_projects(local_workspace):
+    from specdev import server
+
+    ws, _ = local_workspace
+    project = ws.library.current
+    ws.folder("new", "  Pictures ")
+    ws.move(project.id, "Pictures")
+    ws.favourite(project.id, True)
+    ws.rename("  Eye  of Sauron ", project.id)
+    assert project.meta == {**project.meta, "folder": "Pictures", "favourite": True, "name": "Eye of Sauron"}
+    with pytest.raises(server.Refused):
+        ws.move(project.id, "Nowhere")
+    with pytest.raises(server.Refused):
+        ws.folder("new", "Pictures")
+    with pytest.raises(server.Refused):
+        ws.delete_project("not-a-project")
+    generation = ws.session.generation
+    ws.delete_project(project.id)
+    assert ws.library.current is not project and ws.session.generation == generation + 1
+
+
 def test_project_summary_is_listed(tmp_path):
     project = Project(tmp_path / "p")
     assert project.summary()["summary"] == ""
