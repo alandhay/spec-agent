@@ -134,8 +134,10 @@
   #shareBtn .live { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
   .content { display: grid; padding: 12px; min-height: 0; min-width: 0;
-    grid-template-columns: minmax(360px, var(--chat, 470px)) 12px minmax(0, 1fr); }
-  .right { display: grid; min-height: 0; min-width: 0; grid-template-rows: minmax(160px, var(--tv, 57.4%)) 12px minmax(120px, 1fr); }
+    grid-template-columns: minmax(360px, var(--chat, calc(100% - 656px))) 12px minmax(0, 1fr); }
+  /* 656 = the 640-pixel screen, the pane's border and the divider; 654 = the screen's 480 lines, the pane's head, the strip of runs */
+  .right { display: grid; min-height: 0; min-width: 0;
+    grid-template-rows: minmax(160px, var(--tv, min(654px, calc(100% - 132px)))) 12px minmax(120px, 1fr); }
   .pane { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-height: 0; min-width: 0;
     display: flex; flex-direction: column; }
   .paneHead { height: 44px; flex: none; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; min-width: 0; }
@@ -243,11 +245,7 @@
   .run.next .pic { border: 1px dashed #2f3036; background: transparent; color: var(--work); font-size: 11px; }
 
   /* 12-13 · the program */
-  #tabs { display: flex; gap: 2px; align-items: center; overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: none; }
-  #tabs button { font: 12.5px var(--mono); padding: 5px 10px; border: 0; border-radius: 7px; color: var(--muted); white-space: nowrap;
-    display: flex; align-items: center; gap: 6px; }
-  #tabs button.on { background: var(--chip); color: var(--text); }
-  #tabs button.on::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  #fileName { font: 12.5px var(--mono); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #newFile { color: var(--faint); font: 14px var(--mono); padding: 3px 8px; border: 0; }
   #newName { font: 12.5px var(--mono); background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: 7px; padding: 4px 8px; width: 15ch; }
   #tapeLink { font-size: 12.5px; color: var(--dim); text-decoration: none; padding: 5px 6px; white-space: nowrap; }
@@ -294,7 +292,7 @@
     background: #3a1d1b; border: 1px solid var(--bad); color: var(--text); padding: 9px 16px; border-radius: 8px; font-size: 14px; cursor: pointer; }
 
   @media (max-width: 1100px) {
-    .content { grid-template-columns: minmax(320px, var(--chat, 400px)) 12px minmax(0, 1fr); }
+    .content { grid-template-columns: minmax(320px, var(--chat, calc(100% - 656px))) 12px minmax(0, 1fr); }
     #viewBtn { display: block; }
     .seg { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; flex-direction: column; min-width: 130px; }
     .seg.open { display: flex; }
@@ -424,7 +422,7 @@
       <div class="split y" id="splitTv" title="Drag to resize; double-click to reset"></div>
       <section class="pane program">
         <div class="paneHead">
-          <div id="tabs"></div>
+          <span class="name" id="fileName"></span>
           <input id="newName" placeholder="name.bas" hidden>
           <button id="newFile" title="Write a new program yourself">+</button>
           <span id="fileNote"></span>
@@ -1386,14 +1384,11 @@ async function files() {
     filesDirty = false;
     const list = shownFiles;
     const sources = list.filter(f => f.source);
-    if (!currentFile && sources.length) currentFile = sources[0].name;
-    const tabs = $("tabs");
-    tabs.replaceChildren();
-    for (const f of sources) {
-      const b = el("button", f.name === currentFile ? "on" : "", f.name);
-      b.onclick = () => { currentFile = f.name; pinned = true; fileStamp = {}; files(); };
-      tabs.append(b);
+    if (!sources.some(f => f.name === currentFile)) {      // the program first, then what goes with it
+      currentFile = (sources.find(f => f.name.endsWith(".bas")) || sources[0] || {}).name || null;
     }
+    $("fileName").textContent = currentFile || "";
+    $("newFile").hidden = sources.some(f => f.name.endsWith(".bas"));   // one program per project
     drawRail();
     const now = sources.find(f => f.name === currentFile);
     $("projectSub").textContent = (now ? now.name + " · " : "") + "128K";
@@ -1485,7 +1480,7 @@ function awake() {
 // The dividers: drag to share the room between the panes; the choice is remembered on this device.
 function divider(bar, name, box, across) {
   const root = document.documentElement.style;
-  const kept = saved.get("specdev_pane_" + name);
+  const kept = saved.get("specdev_size_" + name);
   if (kept) root.setProperty("--" + name, kept);
   bar.onpointerdown = down => {
     bar.setPointerCapture(down.pointerId);
@@ -1495,14 +1490,14 @@ function divider(bar, name, box, across) {
       const share = across ? (move.clientX - r.left) / r.width : (move.clientY - r.top) / r.height;
       const value = (Math.min(0.85, Math.max(0.15, share)) * 100).toFixed(1) + "%";
       root.setProperty("--" + name, value);
-      saved.set("specdev_pane_" + name, value);
+      saved.set("specdev_size_" + name, value);
     };
     bar.onpointerup = bar.onpointercancel = () => {
       bar.onpointermove = null;
       bar.classList.remove("dragging"); document.body.classList.remove("resizing");
     };
   };
-  bar.ondblclick = () => { root.removeProperty("--" + name); saved.set("specdev_pane_" + name, null); };
+  bar.ondblclick = () => { root.removeProperty("--" + name); saved.set("specdev_size_" + name, null); };
 }
 divider($("splitChat"), "chat", document.querySelector(".content"), true);
 divider($("splitTv"), "tv", document.querySelector(".right"), false);

@@ -205,6 +205,31 @@ def test_guard_keeps_file_tools_in_the_folder(tmp_path):
     assert not decide(root, "Bash", {"command": "ls"})
 
 
+def test_guard_allows_one_program_per_project(tmp_path):
+    root = tmp_path / "programs"
+    root.mkdir()
+    (root / "snake.bas").write_text("10 PRINT 1\n")
+    assert decide(root, "Write", {"file_path": str(root / "snake.bas")})       # the program itself
+    assert decide(root, "Write", {"file_path": "snake.asm"})                   # what goes with it
+    assert decide(root, "Edit", {"file_path": "snake.bas"})
+    assert not decide(root, "Write", {"file_path": str(root / "breakout.bas")})
+    assert not decide(root, "Write", {"file_path": "Breakout.BAS"})
+    _, hook = make_guard(root)
+    why = asyncio.run(hook({"tool_name": "Write", "tool_input": {"file_path": "breakout.bas"}}, None, None))
+    assert "new_project" in why["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_a_second_program_cannot_be_saved_by_hand(local_workspace):
+    from specdev import server
+
+    ws, _ = local_workspace
+    ws.save_file("snake.bas", "10 PRINT 1\n")
+    ws.save_file("snake.bas", "10 PRINT 2\n")
+    ws.save_file("sprites.asm", "ret\n")
+    with pytest.raises(server.Refused):
+        ws.save_file("breakout.bas", "10 PRINT 3\n")
+
+
 # -- the MCP server and its widget ------------------------------------------------------
 
 from specdev import mcp  # noqa: E402

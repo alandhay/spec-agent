@@ -33,7 +33,7 @@ from pathlib import Path
 from . import admin
 from . import bench as workbench
 from . import mcp
-from .agent import Session
+from .agent import Session, second_program
 from .memory import Memory
 from .share import CONTENT_TYPES, Shares, ensure_player
 from .projects import SOURCE_TYPES, UNNAMED, Library
@@ -324,6 +324,8 @@ class Workspace:
             raise Refused("Name the file with letters, digits, - or _ and end it .bas, .asm or .inc.")
         if self.session.running:
             raise Refused("The agent is working on this project. Stop it, or wait, before saving your own changes.")
+        if second_program(self.bench.programs, name):
+            raise Refused("This project already has its program. Start a new project for another one.")
         (self.bench.programs / name).write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
         self.edited.add(name)
         project = self.library.current

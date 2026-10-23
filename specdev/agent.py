@@ -199,6 +199,20 @@ def claude_cli() -> str:
 OUTSIDE = "Only files inside the programs folder can be used."
 
 
+def second_program(root: Path, file_path: Any) -> str | None:
+    """Why writing ``file_path`` would start a second program in the project (one .bas each), or None."""
+    path = Path(str(file_path))
+    path = path if path.is_absolute() else root / path
+    if path.suffix.lower() != ".bas" or path.exists():
+        return None
+    others = sorted(p.name for p in root.glob("*") if p.suffix.lower() == ".bas")
+    if not others:
+        return None
+    return (f"This project already has its program, {others[0]}, and a project holds one program. Change "
+            f"{others[0]} (or add .asm/.inc files for it); if the person wants a different program, call "
+            "new_project and stop.")
+
+
 def make_guard(root: Path):
     """The checks that keep the file tools inside ``root``: (permission callback, pre-tool hook).
 
@@ -225,15 +239,22 @@ def make_guard(root: Path):
                     and (name == "Grep" or local(args.get("pattern"))))
         return False
 
+    def refusal(name: str, args: dict[str, Any]) -> str | None:
+        if not allowed(name, args):
+            return OUTSIDE
+        return second_program(root, args.get("file_path", "")) if name == "Write" else None
+
     async def guard(name: str, args: dict[str, Any], context: Any):
         if name not in FILE_TOOLS:
             return PermissionResultDeny(message=f"{name} is not available here.")
-        return PermissionResultAllow() if allowed(name, args) else PermissionResultDeny(message=OUTSIDE)
+        why = refusal(name, args)
+        return PermissionResultDeny(message=why) if why else PermissionResultAllow()
 
     async def hook(data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
-        if data.get("tool_name") in FILE_TOOLS and not allowed(data["tool_name"], data.get("tool_input") or {}):
+        why = refusal(data["tool_name"], data.get("tool_input") or {}) if data.get("tool_name") in FILE_TOOLS else None
+        if why:
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                           "permissionDecisionReason": OUTSIDE}}
+                                           "permissionDecisionReason": why}}
         return {}
 
     return guard, hook

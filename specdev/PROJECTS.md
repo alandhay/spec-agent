@@ -4,10 +4,10 @@ What the page offers beyond "type a request", and how it is stored.
 
 ## Projects
 
-A **project** is one program: its files, its own conversation with the agent (its own context: the agent remembers only that project's chat), and a little metadata. Everything a person does happens in their current project.
+A **project** is one program: one `.bas` file (plus `.asm`/`.inc` files if it has machine code), its own conversation with the agent (its own context: the agent remembers only that project's chat), and a little metadata. Everything a person does happens in their current project.
 
 - **New project** at the top of the project browser starts an empty project, with a new conversation, and makes it current (an empty project already there is reused rather than adding another). The empty chat shows **four suggestions picked at random** from a pool of about thirty; they change every time.
-- **Asking for a different program starts a new project.** When the current project already has a program and the request is for a different one, the agent calls its `new_project(name, summary)` tool and stops; the server then starts a new project with that name and summary and passes the same request (and any picture with it) to it, and the page follows. Changes and fixes to the current program stay in its project. In a project with no program yet the tool is refused and the agent carries on there.
+- **Asking for a different program starts a new project.** When the current project already has a program and the request is for a different one, the agent calls its `new_project(name, summary)` tool and stops; the server then starts a new project with that name and summary and passes the same request (and any picture with it) to it, and the page follows. Changes and fixes to the current program stay in its project. In a project with no program yet the tool is refused and the agent carries on there. One program per project is enforced, not just asked for: the agent's file guard refuses to write a second `.bas` file (telling it to call `new_project`), and so does saving by hand.
 - A project has a **name** and a **summary** (one or two sentences on what the program is and does). Until the agent says otherwise both come from the first request; the agent sets them with `describe_project(name, summary)` once the program has taken shape. Each request the agent gets ends with a line naming the current project, its summary and its files. Clicking the name in the top bar renames it; hovering over it shows the summary.
 - **Opening a project** from the library restores its chat history on the page, gives the agent its memory of that conversation back (the agent session is resumed), and **loads the project's program into the emulator** (the last program that was run in it), so it is on screen ready to use or change.
 - Projects cannot be switched while the agent is working (the page says so).
@@ -37,7 +37,7 @@ The **project browser** down the left of the page lists every project in the lib
 
 The Program pane has **New**, **Edit**, **Save & run** and **Run**:
 
-- **New** asks for a name (`name.bas`, `.asm` or `.inc`) and opens an empty editor.
+- **New** asks for a name (`name.bas`, `.asm` or `.inc`) and opens an empty editor. It is offered only while the project has no `.bas` program yet. The pane shows the project's program (its other files are opened from the project browser).
 - **Edit** turns the listing into an editor; **Save & run** stores it in the project and, for a `.bas` file, runs it on the emulator. A source-format problem (missing line number, unterminated string) is shown instead of running.
 - **Run** runs the shown program again.
 - The agent is told, with the next request, which files were changed by hand since it last worked, so it re-reads them before changing them.
