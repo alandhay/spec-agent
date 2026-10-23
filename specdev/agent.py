@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import os
 import shlex
 import shutil
@@ -54,6 +55,8 @@ SUBAGENT_TOOL = "Agent"            # how the lead calls the coder
 EMULATOR_TOOLS = ["run_program", "read_screen", "screenshot", "press_keys", "type_text", "assemble", "debug_program"]
 _OPEN = object()
 _SLEEP = object()
+_CLOSE = object()
+_GENERATIONS = itertools.count(1)   # unique across sessions, so a page that changes to another one starts again
 LIVE_TAIL = 4000                    # characters of a part-written block sent to the page
 THINKING_TOKENS = int(os.environ.get("SPECDEV_THINKING_TOKENS", "4000"))   # 0 = no visible reasoning
 
@@ -292,7 +295,7 @@ class Session:
         self._answered = False              # has the agent said anything for the current request?
         self._retry = False
         self.events: list[dict] = list(events or [])
-        self.generation = 1                 # goes up when another conversation is opened, so the page starts again
+        self.generation = next(_GENERATIONS)   # changes when another conversation is opened, so the page starts again
         self.running = False
         self.started: float | None = None
         self._lock = threading.Lock()
@@ -361,9 +364,14 @@ class Session:
         """
         with self._lock:
             self.events = list(events)
-            self.generation += 1
+            self.generation = next(_GENERATIONS)
             self._bump()
         self._loop.call_soon_threadsafe(self._queue.put_nowait, (_OPEN, resume))
+
+    def close(self) -> None:
+        """Stop for good: interrupt any request, let go of the agent process and end the thread."""
+        self.stop()
+        self._loop.call_soon_threadsafe(self._queue.put_nowait, _CLOSE)
 
     def sleep(self) -> None:
         """Let go of the agent process; the next message picks the conversation up again."""
@@ -387,7 +395,8 @@ class Session:
         (agent_home / "tmp").mkdir(parents=True, exist_ok=True)
         cmd = sandbox.command([claude_cli()], write=[agent_home, self.bench.programs],
                               env={"HOME": str(agent_home), "TMPDIR": str(agent_home / "tmp")})
-        script = home / "agent.sh"
+        script = home / "launchers" / f"{self.bench.programs.parent.name}.sh"   # one per project: each confines its own
+        script.parent.mkdir(exist_ok=True)
         script.write_text(f'#!/bin/sh\nexec {shlex.join(cmd)} "$@"\n')
         script.chmod(0o755)
         return str(script)
@@ -440,6 +449,9 @@ class Session:
             if item is _SLEEP:
                 await self._drop_client()
                 continue
+            if item is _CLOSE:
+                await self._drop_client()
+                return
             if item[0] is _OPEN:
                 await self._drop_client()
                 self._resume = item[1]

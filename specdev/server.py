@@ -56,6 +56,8 @@ STARTING_BUDGET = float(os.environ.get("SPECDEV_STARTING_BUDGET", "10"))  # doll
 TOP_UPS = (5, 10, 20)                                         # dollars a person can add at a time
 MAX_RUNNING = int(os.environ.get("SPECDEV_MAX_RUNNING", "6"))  # requests being worked on at once
 IDLE_S = float(os.environ.get("SPECDEV_IDLE_MINUTES", "30")) * 60
+IDLE_DESK_S = float(os.environ.get("SPECDEV_DESK_IDLE_MINUTES", "30")) * 60   # a project left idle this long stops
+MAX_DESKS = int(os.environ.get("SPECDEV_MAX_DESKS", "4"))     # projects with their own emulator and agent, per person
 MCP_KEY = os.environ.get("SPECDEV_MCP_KEY", "")                # the assistants' way in is /mcp/<this>; unset = none
 MCP_USER = os.environ.get("SPECDEV_MCP_USER", "") or "local"  # the person assistants act as
 PUBLIC_URL = os.environ.get("SPECDEV_URL", "").rstrip("/")    # how the outside world reaches this server
@@ -120,139 +122,53 @@ def in_use() -> None:
             pass
 
 
-class Workspace:
-    """One person's workbench: their projects, an emulator and the conversation of the current project."""
+class Desk:
+    """One project at work: its own emulator and agent, its conversation and request state.
 
-    def __init__(self, user: str) -> None:
-        self.hosted = bool(POOL)
-        self.home = DATA / (user if POOL else "local")
-        self.home.mkdir(parents=True, exist_ok=True)
-        self.library = Library(self.home, BUCKET, f"library/{user}")
-        self.memory = Memory(self.home / "memory.json")
-        project = self.library.current
-        self.bench = workbench.Bench(project.programs, home=self.home)
-        self.session = Session(self.bench, gate=self._gate, on_done=self._record, on_event=self._keep,
-                               events=project.events(), resume=project.meta["session"], memory=self.memory,
+    A person can have several at once (see Workspace); each carries on with its request
+    whether or not the page is showing it.
+    """
+
+    def __init__(self, ws: "Workspace", project) -> None:
+        self.ws, self.project = ws, project
+        self.bench = workbench.Bench(project.programs, home=ws.home, scratch=ws.home / "emulator" / project.id)
+        self.session = Session(self.bench, gate=ws._gate, on_done=self._record, on_event=self._keep,
+                               events=project.events(), resume=project.meta["session"], memory=ws.memory,
                                on_result=self._run_frame, projects=self, on_idle=self._idle)
         self.edited: set[str] = set()       # files changed by hand since the agent last worked
         self._request: tuple[str, str | None, str] = ("", None, "")   # the last request: text, picture, kind
         self._handoff: dict | None = None   # a new project the agent asked for, started when it stops
-        self.active = time.time()
-        self.asleep = False
-        self.email = ""                     # hosted: the sign-in address, from the token
-        self._cpu: tuple[float, float] | None = None
+        self.active = time.time()           # when it last did, or was asked, anything
         self._load_main()
 
-    # -- spending -----------------------------------------------------------
-    # Hosted, each person has a budget: what they have been granted (a starting amount plus
-    # top-ups) less what their requests have cost. account.json holds the two totals and
-    # log.jsonl every request and top-up behind them.
-
-    def _change(self, entry: dict, *, granted: float = 0, spent: float = 0) -> None:
-        change_account(self.home, entry, granted=granted, spent=spent)
-
-    def budget(self) -> dict | None:
-        """What this person has left to spend; None where there are no budgets (your own machine)."""
-        if not self.hosted:
-            return None
-        return {**budget_of(self.home), "top_ups": TOP_UPS}
-
     @property
-    def is_admin(self) -> bool:
-        return not self.hosted or self.email.lower() in ADMINS
+    def state(self) -> str:
+        return "working" if self.session.running else "active"
 
-    def top_up(self, amount: float) -> None:
-        # In a real service this is the moment to charge the customer, and to add the
-        # amount only once the payment has gone through. Here it is simply granted.
-        self._change({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "top_up": amount}, granted=amount)
-
-    def _gate(self) -> str | None:
-        budget = self.budget()
-        if budget and budget["remaining"] <= 0:
-            return "Your budget is used up. Top up to carry on."
-        if sum(w.session.running for w in list(WORKSPACES.values())) >= MAX_RUNNING:
-            return "The workbench is busy with other people's requests. Try again in a minute."
-        return None
-
-    # -- the current project ---------------------------------------------------
+    def close(self) -> None:
+        """Stop the agent (if it is working) and give back the agent process and the emulator."""
+        self.session.close()
+        self.bench.close()
 
     def _run_frame(self, tool: str, tool_id: str) -> dict | None:
         """Keep the screen a run ended on, so the page can show it in its strip of runs (even after a reload)."""
         png = self.bench.last_png if tool in ("run_program", "debug_program") else None
         if not png or not RUN_ID.fullmatch(tool_id):
             return None
-        project = self.library.current
-        (project.folder / "runs").mkdir(exist_ok=True)
-        (project.folder / "runs" / f"{tool_id}.png").write_bytes(png)
-        return {"frame": f"/api/run-frame?project={project.id}&id={tool_id}"}
-
-    def _project(self, project_id: str | None):
-        """A project of this person's by its id (the current one for None)."""
-        if project_id is None:
-            return self.library.current
-        project = self.library.projects.get(str(project_id))
-        if project is None:
-            raise Refused("That project is not in your library.")
-        return project
-
-    def rename(self, name: str, project_id: str | None = None) -> None:
-        name = " ".join(str(name).split())[:48]
-        if not name:
-            raise Refused("Give the project a name.")
-        project = self._project(project_id)
-        project.meta.update(name=name, updated=time.time())
-        project.save()
-        self.library.publish(project)
-
-    # -- arranging projects: favourites, folders, deleting (the project browser) ----------
-
-    def favourite(self, project_id: str, on: bool) -> None:
-        self.library.favourite(self._project(project_id).id, on)
-
-    def move(self, project_id: str, folder: str) -> None:
-        try:
-            self.library.move(self._project(project_id).id, str(folder))
-        except KeyError:
-            raise Refused("There is no such folder.") from None
-
-    def folder(self, action: str, name: str, to: str = "") -> None:
-        name, to = " ".join(str(name).split())[:40], " ".join(str(to).split())[:40]
-        if not name or (action == "rename" and not to):
-            raise Refused("Give the folder a name.")
-        try:
-            if action == "new":
-                self.library.add_folder(name)
-            elif action == "rename":
-                self.library.rename_folder(name, to)
-            else:
-                self.library.delete_folder(name)
-        except KeyError:
-            raise Refused("There is no such folder.") from None
-        except ValueError as exc:
-            raise Refused(str(exc)) from None
-
-    def delete_project(self, project_id: str) -> None:
-        """Delete a project (kept in deleted/ for an administrator); its share link is taken down."""
-        project = self._project(project_id)
-        current = project is self.library.current
-        if current and self.session.running:
-            raise Refused("The agent is working on this project. Stop it, or wait, before deleting it.")
-        if project.meta.get("share"):
-            SHARES.withdraw(project.meta["share"])
-        now = self.library.delete(project.id)
-        if current:
-            self._opened(now)
+        (self.project.folder / "runs").mkdir(exist_ok=True)
+        (self.project.folder / "runs" / f"{tool_id}.png").write_bytes(png)
+        return {"frame": f"/api/run-frame?project={self.project.id}&id={tool_id}"}
 
     # -- the agent's project tools (see agent.make_tools) -------------------------
 
     def describe(self, name: str, summary: str) -> str:
-        project = self.library.current
+        project = self.project
         name, summary = " ".join(str(name).split())[:48], " ".join(str(summary).split())[:300]
         if not name:
             raise workbench.BenchError("Give the project a name.")
         project.meta.update(name=name, summary=summary, updated=time.time())
         project.save()
-        self.library.publish(project)
+        self.ws.library.publish(project)
         return f'The project is now called "{name}".'
 
     def start(self, name: str, summary: str) -> str:
@@ -265,31 +181,37 @@ class Workspace:
                 "passed to it. Stop now: say in one short sentence that you are moving this to a new project.")
 
     def _idle(self) -> None:
-        """The agent has stopped (on its thread): if it asked for a new project, start it and pass the request on."""
+        """The agent has stopped (on its thread): if it asked for a new project, start it and pass the request on.
+
+        The new project gets a desk of its own; the page follows it only if it was showing this one.
+        """
+        self.active = time.time()
         handoff, self._handoff = self._handoff, None
         if handoff is None:
             return
         try:
-            old = self.library.current
-            text, image, kind = self._request
-            self.switch(None)
-            project = self.library.current
+            ws, old = self.ws, self.project
+            focused = ws.library.current is old
+            project = ws.library.new(select=focused)
             project.meta.update(name=handoff["name"], summary=handoff["summary"], updated=time.time())
             project.save()
+            text, image, kind = self._request
             if image and (old.programs / image).is_file():
                 (project.programs / image).write_bytes((old.programs / image).read_bytes())
-            self.say(text, None, kind, stored=image,
+            desk = ws.desk_for(project)
+            desk.say(text, None, kind, stored=image,
                      note=f'[This request was moved here from the project "{old.meta["name"]}": it is for a new '
                           "program, so start it from scratch in this project.]")
         except Exception as exc:
             print(f"projects: could not start the new project: {exc}", file=sys.stderr, flush=True)
 
     def _keep(self, event: dict) -> None:
-        self.library.current.add_event({k: v for k, v in event.items() if k != "n"})
+        self.project.add_event({k: v for k, v in event.items() if k != "n"})
 
     def _record(self, request: dict) -> None:
         """A request finished: note it in the project, copy the project to the library, charge for it."""
-        project = self.library.current
+        project = self.project
+        self.active = time.time()
         project.meta.update(updated=time.time(), cost=project.meta.get("cost", 0) + request["cost"],
                             session=request.get("session") or project.meta["session"],
                             main=self.bench.last_run or project.meta["main"])
@@ -298,13 +220,13 @@ class Workspace:
             (project.folder / "thumb.png").write_bytes(png)
         project.keep_version("after: " + " ".join(request["request"].split())[:80])
         project.save()
-        self.library.publish(project)
-        if self.hosted:
-            self._change({**request, "project": project.id}, spent=request["cost"])
+        self.ws.library.publish(project)
+        if self.ws.hosted:
+            self.ws._change({**request, "project": project.id}, spent=request["cost"])
 
     def _load_main(self) -> None:
         """Put the project's program on the emulator, without holding anything up."""
-        main = self.library.current.meta["main"]
+        main = self.project.meta["main"]
         if main and (self.bench.programs / main).is_file():
             def load() -> None:
                 try:
@@ -313,25 +235,12 @@ class Workspace:
                     pass                    # it will show when the person runs it
             threading.Thread(target=load, daemon=True, name="specdev-load").start()
 
-    def switch(self, project_id: str | None) -> None:
-        """Make another project (or, with None, a new one) the current one."""
-        if self.session.running:
-            raise Refused("The agent is still working. Stop it, or wait for it to finish, before changing project.")
-        if project_id is not None and project_id not in self.library.projects:
-            raise Refused("That project is not in your library.")
-        self._opened(self.library.new() if project_id is None else self.library.select(project_id))
-
-    def _opened(self, project) -> None:
-        """Put the workbench onto ``project``, now the current one: its programs, conversation and program."""
-        self.bench.blank()
-        self.bench.programs, self.bench.last_run = project.programs, None
-        self.edited.clear()
-        self.session.open(project.events(), project.meta["session"])
-        self._load_main()
+    # -- what the person does in the project ------------------------------------------
 
     def say(self, text: str, image: dict | None, kind: str, *, stored: str | None = None, note: str = "") -> None:
         """Pass a request, perhaps with a picture (sent, or already ``stored`` in the project), to the agent."""
-        project, told, extra = self.library.current, text, {}
+        project, told, extra = self.project, text, {}
+        self.active = time.time()
         name = self._store_image(image) if image else stored
         self._request = (text, name, kind)
         if note:
@@ -377,19 +286,20 @@ class Workspace:
             raise Refused("The agent is working on this project. Stop it, or wait, before saving your own changes.")
         if second_program(self.bench.programs, name):
             raise Refused("This project already has its program. Start a new project for another one.")
+        self.active = time.time()
         (self.bench.programs / name).write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
         self.edited.add(name)
-        project = self.library.current
+        project = self.project
         project.meta["updated"] = time.time()
         project.keep_version(f"{name} saved by hand")
         project.save()
-        self.library.publish(project)
+        self.ws.library.publish(project)
 
     def restore(self, n: int) -> list[str]:
         """Put an earlier version of the project's programs back; the agent is told on its next turn."""
         if self.session.running:
             raise Refused("The agent is working on this project. Stop it, or wait, before going back to a version.")
-        project = self.library.current
+        project = self.project
         try:
             changed = project.restore(n)
         except KeyError:
@@ -397,32 +307,26 @@ class Workspace:
         self.edited.update(changed)
         project.meta["updated"] = time.time()
         project.save()
-        self.library.publish(project)
+        self.ws.library.publish(project)
         return changed
 
     def run_file(self, name: str) -> str:
         if self.session.running:
             raise Refused("The agent is using the emulator. Stop it, or wait for it to finish.")
+        self.active = time.time()
         screen = self.bench.run(name, 3)         # long enough to see a quick program finish
-        project = self.library.current
+        project = self.project
         project.meta["main"] = name
         png = self.bench.view()
         if png and not (project.folder / "thumb.png").is_file():    # a project split off from another has none yet
             (project.folder / "thumb.png").write_bytes(png)
         project.save()
-        self.library.publish(project)
+        self.ws.library.publish(project)
         return screen
-
-    def info(self) -> dict:
-        project = self.library.current
-        shared = project.meta.get("share")
-        return {"id": project.id, "name": project.meta["name"], "summary": project.meta.get("summary") or "",
-                "share": f"/play/{shared}.html" if shared else None,
-                "admin": self.is_admin, "email": self.email}
 
     def share(self) -> str:
         """Put the project's program up at a link anyone can open; return the link's path."""
-        project = self.library.current
+        project = self.project
         main = project.meta.get("main")
         source = self.bench.programs / main if main else None
         tape = source.with_suffix(".tap") if source and source.suffix.lower() != ".tap" else source
@@ -431,15 +335,15 @@ class Workspace:
         project.meta["share"] = SHARES.publish(project.meta.get("share"), project.meta["name"], tape.read_bytes(),
                                                source if source.suffix.lower() in SOURCE_TYPES and source.is_file() else None)
         project.save()
-        self.library.publish(project)
+        self.ws.library.publish(project)
         return f"/play/{project.meta['share']}.html"
 
     def unshare(self) -> None:
-        project = self.library.current
+        project = self.project
         if project.meta.get("share"):
             SHARES.withdraw(project.meta.pop("share"))
             project.save()
-            self.library.publish(project)
+            self.ws.library.publish(project)
 
     def files(self) -> list[dict]:
         files = [p for p in self.bench.programs.glob("*")
@@ -448,9 +352,212 @@ class Workspace:
         return [{"name": p.name, "modified": p.stat().st_mtime, "size": p.stat().st_size,
                  "source": p.suffix.lower() in SOURCE_TYPES} for p in files]
 
+
+class Workspace:
+    """One person's workbench: their projects, and a desk (emulator and agent) for each project at work.
+
+    The project the page shows is the current one (in focus); its desk stays while the page is
+    open. Every other desk carries on with its request and is closed after IDLE_DESK_S without
+    anything to do, or when the person stops it. At most MAX_DESKS are open at once.
+    """
+
+    def __init__(self, user: str) -> None:
+        self.hosted = bool(POOL)
+        self.home = DATA / (user if POOL else "local")
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.library = Library(self.home, BUCKET, f"library/{user}")
+        self.memory = Memory(self.home / "memory.json")
+        self.desks: dict[str, Desk] = {}
+        self._desks_lock = threading.RLock()
+        self.watching = 0                   # pages following this workbench (open event streams)
+        self.active = time.time()
+        self.asleep = False
+        self.email = ""                     # hosted: the sign-in address, from the token
+        self._cpu: tuple[float, float] | None = None
+        self.desk_for(self.library.current)
+
+    # -- desks ---------------------------------------------------------------------
+
+    def desk_for(self, project) -> Desk:
+        """The project's desk, opened if need be (closing the longest-idle other one when there are too many)."""
+        with self._desks_lock:
+            desk = self.desks.get(project.id)
+            if desk is not None:
+                return desk
+            idle = sorted((d for d in self.desks.values() if not d.session.running and d.project is not self.library.current
+                           and d.project is not project), key=lambda d: d.active)
+            while len(self.desks) >= MAX_DESKS and idle:
+                self.stop_desk(idle.pop(0).project.id)
+            if len(self.desks) >= MAX_DESKS:
+                raise Refused(f"{MAX_DESKS} projects are working at once already. Stop one, or wait for one to finish.")
+            desk = self.desks[project.id] = Desk(self, project)
+            return desk
+
+    @property
+    def focused(self) -> Desk:
+        return self.desk_for(self.library.current)
+
+    def stop_desk(self, project_id: str) -> None:
+        """Close a project's desk: its agent stops and its emulator and agent process are given back."""
+        with self._desks_lock:
+            desk = self.desks.pop(project_id, None)
+        if desk is not None:
+            desk.close()
+
+    def desk_states(self) -> dict[str, str]:
+        """For the project list: {project id: "working" | "active"} for each project with a desk open."""
+        with self._desks_lock:
+            return {pid: desk.state for pid, desk in self.desks.items()}
+
+    def tidy(self, now: float) -> None:
+        """Close the desks that have been idle too long (called every minute)."""
+        for desk in list(self.desks.values()):
+            focused = desk.project is self.library.current
+            if desk.session.running or now - desk.active < IDLE_DESK_S:
+                continue
+            if not focused:
+                self.stop_desk(desk.project.id)
+            elif not self.watching and not self.asleep and now - self.active > IDLE_S:
+                self.asleep = True          # no page open: the current desk lets go of its processes too
+                desk.session.sleep()
+                desk.bench.close()
+
+    def stop_all(self) -> None:
+        for project_id in list(self.desks):
+            self.stop_desk(project_id)
+
+    # The current project's desk, for the requests that act on what the page shows.
+    bench = property(lambda self: self.focused.bench)
+    session = property(lambda self: self.focused.session)
+    edited = property(lambda self: self.focused.edited)
+
+    def say(self, text: str, image: dict | None, kind: str) -> None:
+        self.focused.say(text, image, kind)
+
+    def save_file(self, name: str, text: str) -> None:
+        self.focused.save_file(name, text)
+
+    def restore(self, n: int) -> list[str]:
+        return self.focused.restore(n)
+
+    def run_file(self, name: str) -> str:
+        return self.focused.run_file(name)
+
+    def share(self) -> str:
+        return self.focused.share()
+
+    def unshare(self) -> None:
+        self.focused.unshare()
+
+    def files(self) -> list[dict]:
+        return self.focused.files()
+
+    # -- spending -----------------------------------------------------------
+    # Hosted, each person has a budget: what they have been granted (a starting amount plus
+    # top-ups) less what their requests have cost. account.json holds the two totals and
+    # log.jsonl every request and top-up behind them.
+
+    def _change(self, entry: dict, *, granted: float = 0, spent: float = 0) -> None:
+        change_account(self.home, entry, granted=granted, spent=spent)
+
+    def budget(self) -> dict | None:
+        """What this person has left to spend; None where there are no budgets (your own machine)."""
+        if not self.hosted:
+            return None
+        return {**budget_of(self.home), "top_ups": TOP_UPS}
+
+    @property
+    def is_admin(self) -> bool:
+        return not self.hosted or self.email.lower() in ADMINS
+
+    def top_up(self, amount: float) -> None:
+        # In a real service this is the moment to charge the customer, and to add the
+        # amount only once the payment has gone through. Here it is simply granted.
+        self._change({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "top_up": amount}, granted=amount)
+
+    def _gate(self) -> str | None:
+        budget = self.budget()
+        if budget and budget["remaining"] <= 0:
+            return "Your budget is used up. Top up to carry on."
+        if running_requests() >= MAX_RUNNING:
+            return "The workbench is busy with other requests. Try again in a minute."
+        return None
+
+    # -- projects ------------------------------------------------------------------
+
+    def _project(self, project_id: str | None):
+        """A project of this person's by its id (the current one for None)."""
+        if project_id is None:
+            return self.library.current
+        project = self.library.projects.get(str(project_id))
+        if project is None:
+            raise Refused("That project is not in your library.")
+        return project
+
+    def rename(self, name: str, project_id: str | None = None) -> None:
+        name = " ".join(str(name).split())[:48]
+        if not name:
+            raise Refused("Give the project a name.")
+        project = self._project(project_id)
+        project.meta.update(name=name, updated=time.time())
+        project.save()
+        self.library.publish(project)
+
+    def switch(self, project_id: str | None) -> None:
+        """Make another project (or, with None, a new one) the current one. The one it leaves carries on."""
+        if project_id is not None and project_id not in self.library.projects:
+            raise Refused("That project is not in your library.")
+        project = self.library.new() if project_id is None else self.library.select(project_id)
+        self.desk_for(project)
+
+    # -- arranging projects: favourites, folders, deleting (the project browser) ----------
+
+    def favourite(self, project_id: str, on: bool) -> None:
+        self.library.favourite(self._project(project_id).id, on)
+
+    def move(self, project_id: str, folder: str) -> None:
+        try:
+            self.library.move(self._project(project_id).id, str(folder))
+        except KeyError:
+            raise Refused("There is no such folder.") from None
+
+    def folder(self, action: str, name: str, to: str = "") -> None:
+        name, to = " ".join(str(name).split())[:40], " ".join(str(to).split())[:40]
+        if not name or (action == "rename" and not to):
+            raise Refused("Give the folder a name.")
+        try:
+            if action == "new":
+                self.library.add_folder(name)
+            elif action == "rename":
+                self.library.rename_folder(name, to)
+            else:
+                self.library.delete_folder(name)
+        except KeyError:
+            raise Refused("There is no such folder.") from None
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+
+    def delete_project(self, project_id: str) -> None:
+        """Delete a project (kept in deleted/ for an administrator); its desk closes and its share link goes."""
+        project = self._project(project_id)
+        desk = self.desks.get(project.id)
+        if desk is not None and desk.session.running:
+            raise Refused("The agent is working on this project. Stop it, or wait, before deleting it.")
+        self.stop_desk(project.id)
+        if project.meta.get("share"):
+            SHARES.withdraw(project.meta["share"])
+        self.desk_for(self.library.delete(project.id))
+
+    def info(self) -> dict:
+        project = self.library.current
+        shared = project.meta.get("share")
+        return {"id": project.id, "name": project.meta["name"], "summary": project.meta.get("summary") or "",
+                "share": f"/play/{shared}.html" if shared else None,
+                "admin": self.is_admin, "email": self.email}
+
     def stats(self) -> dict:
         """How hard the machine and this person's emulator are working (Linux; little is known elsewhere)."""
-        out: dict = {"sessions": len(WORKSPACES), "working": sum(w.session.running for w in list(WORKSPACES.values()))}
+        out: dict = {"sessions": len(WORKSPACES), "working": running_requests(), "desks": len(self.desks)}
         try:
             memory = dict(line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
             total, free = (int(memory[k].split()[0]) / 1024 for k in ("MemTotal", "MemAvailable"))
@@ -469,6 +576,11 @@ class Workspace:
         return out
 
 
+def running_requests() -> int:
+    """Requests being worked on now, by everyone's desks."""
+    return sum(desk.session.running for ws in list(WORKSPACES.values()) for desk in list(ws.desks.values()))
+
+
 def event_frames(ws: Workspace, generation: int, after: int, idle_s: float = 1.0, settle_s: float = 0.1):
     """What the page shows of the workbench, as it changes: JSON frames for Handler._stream.
 
@@ -483,7 +595,7 @@ def event_frames(ws: Workspace, generation: int, after: int, idle_s: float = 1.0
         version = ws.session.wait_change(version, idle_s)
         snap = ws.session.snapshot(generation, after)
         state = {key: snap[key] for key in ("generation", "running", "started", "busy", "live")}
-        state.update(budget=ws.budget(), project=ws.info(), files=ws.files())
+        state.update(budget=ws.budget(), project=ws.info(), files=ws.files(), desks=ws.desk_states())
         events = snap["events"]
         if events or state != shown:
             if snap["generation"] != generation:
@@ -508,16 +620,13 @@ def workspace(user: str) -> Workspace:
 
 
 def _janitor() -> None:
-    """Put idle workbenches to sleep: their emulator and agent process are given back."""
+    """Close idle desks and put workbenches no page is watching to sleep (see Workspace.tidy)."""
     while True:
         time.sleep(60)
-        if any(ws.session.running for ws in list(WORKSPACES.values())):
-            in_use()
+        if running_requests() or any(ws.watching for ws in list(WORKSPACES.values())):
+            in_use()                        # agents at work, or a page open: the service stays up
         for ws in list(WORKSPACES.values()):
-            if not ws.asleep and not ws.session.running and time.time() - ws.active > IDLE_S:
-                ws.asleep = True
-                ws.session.sleep()
-                ws.bench.close()
+            ws.tidy(time.time())
 
 
 # -- sign-in ------------------------------------------------------------------
@@ -719,7 +828,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if url.path == "/api/events.stream":
-                return self._stream(event_frames(ws, int(query.get("generation", 0)), int(query.get("after", 0))))
+                ws.watching += 1            # a page is open: the project it shows stays at work
+                try:
+                    return self._stream(event_frames(ws, int(query.get("generation", 0)), int(query.get("after", 0))))
+                finally:
+                    ws.watching -= 1
             if url.path.startswith("/api/admin/"):
                 if not ws.is_admin:
                     return self._json(403, {"error": "This is for the workbench's administrators."})
@@ -754,7 +867,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, ws.files())
             if url.path == "/api/projects":
                 return self._json(200, {"current": ws.library.current.id, "projects": ws.library.summaries(),
-                                        "folders": ws.library.folders})
+                                        "folders": ws.library.folders, "desks": ws.desk_states()})
             if url.path == "/api/run-frame":
                 project = ws.library.projects.get(query.get("project", ""))
                 ident = query.get("id", "")
@@ -816,7 +929,7 @@ class Handler(BaseHTTPRequestHandler):
             home.mkdir(parents=True, exist_ok=True)
             admin.update_person(home, suspended=on)
             if on and user in WORKSPACES:
-                WORKSPACES[user].session.stop()
+                WORKSPACES[user].stop_all()
             return {"suspended": on}
         raise Refused("Unknown request.")
 
@@ -891,6 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
                 ws.move(str(body.get("id", "")), str(body.get("folder", "")))
             elif path == "/api/project/delete":
                 ws.delete_project(str(body.get("id", "")))
+            elif path == "/api/project/stop":
+                if str(body.get("id", "")) == ws.library.current.id:
+                    raise Refused("The project you have open stays at work while the page is open.")
+                ws.stop_desk(str(body.get("id", "")))
             elif path in ("/api/folder/new", "/api/folder/rename", "/api/folder/delete"):
                 ws.folder(path.rsplit("/", 1)[1], str(body.get("name", "")), str(body.get("to", "")))
             elif path == "/api/project/open":

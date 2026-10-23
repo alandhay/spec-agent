@@ -50,13 +50,18 @@ class BenchError(Exception):
     """A request the workbench cannot carry out, worded for the agent."""
 
 
+# On Windows every bench drives the one Fuse window (loading a program restarts it), so they take turns.
+_WINDOW_LOCK = threading.RLock()
+
+
 class Bench:
-    def __init__(self, programs: Path = PROGRAMS, home: Path | None = None) -> None:
+    def __init__(self, programs: Path = PROGRAMS, home: Path | None = None, scratch: Path | None = None) -> None:
         self.programs = programs            # this workbench's folder: nothing outside it is touched
         # The person's folder. With the sandbox on (hosted) the emulator and assembler can use only
         # the programs folder and, for the emulator, a scratch folder of its own in here.
         self.home = home or programs.parent
-        self._lock = threading.RLock()
+        self.scratch = scratch or self.home / "emulator"   # the emulator's own folder (one per bench)
+        self._lock = _WINDOW_LOCK if WINDOWS else threading.RLock()
         self._emu: Emulator | None = None
         self._last_png: bytes | None = None
         self.busy = ""                      # what the emulator is doing, for the page
@@ -119,7 +124,7 @@ class Bench:
                 self._emu = None
             from specbot.x11_backend import X11Emulator
 
-            scratch = self.home / "emulator"
+            scratch = self.scratch
             scratch.mkdir(parents=True, exist_ok=True)
             # Line-buffered, so what its debugger prints (debug runs) reaches the file while it is still running.
             fuse = ["stdbuf", "-oL", FUSE] if shutil.which("stdbuf") else [FUSE]
@@ -175,7 +180,7 @@ class Bench:
             commands, layout = debugger.script(points, labels)
         except debugger.DebugError as exc:
             raise BenchError(str(exc)) from None
-        trace = self.home / "emulator" / "debug.txt"
+        trace = self.scratch / "debug.txt"
         trace.parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             self.busy = f"debugging {file}"

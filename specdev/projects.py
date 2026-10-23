@@ -218,15 +218,17 @@ class Library:
 
     # -- projects -----------------------------------------------------------
 
-    def new(self) -> Project:
-        """Start a project and make it current; an empty one already there is used rather than adding another."""
-        first = [self.current] if self.projects and getattr(self, "current", None) in self.projects.values() else []
-        unused = next((p for p in [*first, *self.projects.values()] if p.empty), None)
-        if unused is not None:
-            return self.select(unused.id)
-        project = Project(self.root / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}")
+    def new(self, select: bool = True) -> Project:
+        """Start a project (and make it current); an empty one already there is used rather than adding another.
+
+        Without ``select`` (a project started in the background) the current project is not reused.
+        """
+        current = getattr(self, "current", None)
+        first = [current] if select and current in self.projects.values() else []
+        unused = next((p for p in [*first, *self.projects.values()] if p.empty and (select or p is not current)), None)
+        project = unused or Project(self.root / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}")
         self.projects[project.id] = project
-        return self.select(project.id)
+        return self.select(project.id) if select else project
 
     def select(self, project_id: str) -> Project:
         self.current = self.projects[project_id]

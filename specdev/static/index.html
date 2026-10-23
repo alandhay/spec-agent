@@ -85,6 +85,10 @@
   .sect.drop { background: #ffd4000f; outline: 1px dashed var(--accent); }
   .sect .none { color: var(--faint); font-size: 12px; padding: 2px 8px 6px 22px; }
   .proj.dragging { opacity: .4; }
+  .pic { position: relative; flex: none; display: block; }
+  .dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--rail); }
+  .dot.active { background: var(--good); }
+  .dot.working { background: var(--zx-yellow); animation: pulse 1s ease-in-out infinite; }
   .open-project .label b .star { color: var(--accent); font-weight: 400; margin-right: 5px; }
   .renameInput { font: 500 13px var(--sans); background: var(--panel); color: var(--text); border: 1px solid var(--accent);
     border-radius: 5px; padding: 1px 5px; width: 100%; min-width: 0; }
@@ -935,12 +939,20 @@ function projectRow(p) {
   const pic = el("div", "thumb");
   if (p.thumb) { const img = el("img"); img.src = "/api/thumb?id=" + p.id + "&t=" + p.updated; img.alt = ""; pic.append(img); }
   else pic.textContent = p.name.split(/\s+/)[0].slice(0, 6);
+  const holder = el("span", "pic");
+  holder.append(pic);
+  const desk = (railData.desks || {})[p.id];
+  if (desk) {
+    const dot = el("span", "dot " + desk);
+    dot.title = desk === "working" ? "Its agent is at work" : "Its emulator and agent are ready";
+    holder.append(dot);
+  }
   const label = el("span", "label");
   const program = p.files.find(f => /\.bas$/i.test(f));
   const name = el("b", "", p.name);
   if (p.favourite) name.prepend(el("span", "star", "★"));      // first, so a long name cut short keeps it
   label.append(name, el("small", "", (program ? program + "  ·  " : "") + ago(p.used)));
-  go.append(pic, label);
+  go.append(holder, label);
   go.onclick = () => openProject(p.id);
   go.oncontextmenu = ev => { ev.preventDefault(); projectMenu(p, ev.clientX, ev.clientY); };
   row.append(go);
@@ -1000,6 +1012,10 @@ function projectMenu(p, x, y) {
     try { await post("/api/folder/new", { name }); } catch (err) { return tell(err); }
     arrange("/api/project/move", { id: p.id, folder: name.trim().replace(/\s+/g, " ") });
   } });
+  if ((railData.desks || {})[p.id] && p.id !== railData.current) {
+    items.push("-", { label: (railData.desks[p.id] === "working" ? "Stop its agent and session" : "Stop session"),
+                      run: () => arrange("/api/project/stop", { id: p.id }) });
+  }
   items.push("-", { label: "Delete…", cls: "danger", run: () => deleteProject(p) });
   showMenu(items, x, y);
 }
@@ -1078,6 +1094,9 @@ function showTip(p, row) {
   const dates = el("div", "dates");
   dates.append(el("span", "", "Created"), el("span", "", when(p.created)), el("span", "", "Modified"), el("span", "", when(p.updated)));
   if (p.folder) dates.append(el("span", "", "Folder"), el("span", "", p.folder));
+  const desk = (railData.desks || {})[p.id];
+  dates.append(el("span", "", "Session"), el("span", "", desk === "working" ? "agent at work" : desk ? "emulator and agent ready"
+                                                     : "stopped (starts when opened)"));
   if (p.cost) dates.append(el("span", "", "Cost"), el("span", "", "$" + p.cost.toFixed(2)));
   tip.append(dates);
   const box = row.getBoundingClientRect(), rail = $("rail").getBoundingClientRect();
@@ -1100,7 +1119,7 @@ try { setNarrow(localStorage.getItem("specdev-narrow") === "1"); } catch (err) {
 // -- updates from the server ------------------------------------------------------------------------
 // Everything the page shows of the agent comes on one long response, a frame of JSON each time
 // something changes: new events, then the status, the reply being written, budget, project and files.
-let replaying = false;
+let replaying = false, desksJson = "";
 function update(data) {
   replaying = data.generation !== generation;
   if (replaying) {  // another project (or the first load): start the page again
@@ -1136,6 +1155,8 @@ function update(data) {
   if (!attachment) input.placeholder = running ? QUEUE_PLACEHOLDER : PLACEHOLDER;
   $("busy").textContent = busyText;
   showBudget(data.budget);
+  const desks = JSON.stringify(data.desks || {});
+  if (desks !== desksJson) { desksJson = desks; loadRail(); }   // a project started, finished or stopped work
   const listed = JSON.stringify(data.files || []);
   if (listed !== filesJson || filesDirty) { filesJson = listed; shownFiles = data.files || []; files(); }
 }

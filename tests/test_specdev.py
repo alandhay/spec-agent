@@ -107,6 +107,9 @@ class FakeWorkspace:
     def files(self):
         return self.listed
 
+    def desk_states(self):
+        return {}
+
 
 def frames(stream, count):
     return [json.loads(f) if f else None for f in (next(stream) for _ in range(count))]
@@ -444,9 +447,8 @@ def test_workspace_arranges_projects(local_workspace):
         ws.folder("new", "Pictures")
     with pytest.raises(server.Refused):
         ws.delete_project("not-a-project")
-    generation = ws.session.generation
     ws.delete_project(project.id)
-    assert ws.library.current is not project and ws.session.generation == generation + 1
+    assert ws.library.current is not project and project.id not in ws.desks and ws.library.current.id in ws.desks
 
 
 def test_project_summary_is_listed(tmp_path):
@@ -463,10 +465,12 @@ def local_workspace(tmp_path, monkeypatch):
 
     monkeypatch.setattr(server, "DATA", tmp_path)
     monkeypatch.setattr(server, "POOL", "")
-    ws = server.Workspace("local")
     sent = []
-    ws.session.send = lambda told, shown=None, **extra: sent.append((told, shown, extra))
-    return ws, sent
+    # Every desk's agent (a hand-off opens another) records what it is asked instead of answering.
+    monkeypatch.setattr(Session, "send", lambda self, told, shown=None, **extra: sent.append((told, shown, extra)))
+    ws = server.Workspace("local")
+    yield ws, sent
+    ws.stop_all()
 
 
 def test_each_request_names_the_project(local_workspace):
@@ -480,7 +484,7 @@ def test_each_request_names_the_project(local_workspace):
 
 def test_agent_describes_the_project(local_workspace):
     ws, _ = local_workspace
-    assert "Snake" in ws.describe("  Snake   with sound ", "A snake game " * 40)
+    assert "Snake" in ws.focused.describe("  Snake   with sound ", "A snake game " * 40)
     meta = ws.library.current.meta
     assert meta["name"] == "Snake with sound" and len(meta["summary"]) == 300
     assert ws.info()["summary"] == meta["summary"]
@@ -490,27 +494,78 @@ def test_a_different_program_moves_to_a_new_project(local_workspace):
     from specdev.bench import BenchError
 
     ws, sent = local_workspace
-    old = ws.library.current
+    old, desk = ws.library.current, ws.focused
     with pytest.raises(BenchError):                              # nothing here yet: carry on in this project
-        ws.start("Breakout", "A breakout game.")
-    ws._idle()
+        desk.start("Breakout", "A breakout game.")
+    desk._idle()
     assert ws.library.current is old
     (old.programs / "snake.bas").write_text("10 PRINT 1\n")
     (old.programs / "upload-1.png").write_bytes(b"png")
-    ws.describe("Snake", "A snake game.")
-    ws.say("now a breakout game like this", None, "picture", stored="upload-1.png")
-    assert "will be started" in ws.start("Breakout", "A breakout game.")
-    generation = ws.session.generation
-    ws._idle()
-    new = ws.library.current
+    desk.describe("Snake", "A snake game.")
+    desk.say("now a breakout game like this", None, "picture", stored="upload-1.png")
+    assert "will be started" in desk.start("Breakout", "A breakout game.")
+    desk._idle()
+    new = ws.library.current                                     # the page was showing it: it follows
     assert new is not old and new.meta["name"] == "Breakout" and new.meta["summary"] == "A breakout game."
     assert (new.programs / "upload-1.png").read_bytes() == b"png"
-    assert ws.session.generation == generation + 1 and ws.session.events == []
+    assert ws.session is not desk.session and ws.session.events == [] and old.id in ws.desks
     told, shown, extra = sent[-1]
     assert shown == "now a breakout game like this" and extra == {"image": "upload-1.png"}
     assert 'moved here from the project "Snake"' in told and "Its files: none yet" in told
-    ws._idle()                                                   # once only
+    desk._idle()                                                 # once only
     assert ws.library.current is new and len(sent) == 2
+
+
+def test_a_hand_off_in_the_background_leaves_the_page_where_it_is(local_workspace):
+    ws, sent = local_workspace
+    snake = ws.library.current
+    (snake.programs / "snake.bas").write_text("10 PRINT 1\n")
+    desk = ws.focused
+    ws.switch(None)                                              # the person goes to another project
+    shown = ws.library.current
+    desk.say("now a breakout game", None, "")
+    desk.start("Breakout", "A breakout game.")
+    desk._idle()
+    assert ws.library.current is shown                           # still where they were
+    breakout = next(p for p in ws.library.projects.values() if p.meta["name"] == "Breakout")
+    assert breakout is not shown and breakout.id in ws.desks and "moved here" in sent[-1][0]
+
+
+def test_each_project_at_work_has_its_own_desk(local_workspace):
+    from specdev import server
+
+    ws, sent = local_workspace
+    first, desk = ws.library.current, ws.focused
+    (first.programs / "a.bas").write_text("10 PRINT 1\n")
+    desk.session.running = True                                  # its agent is busy
+    ws.switch(None)                                              # changing project does not stop it
+    assert ws.library.current is not first and ws.desks[first.id] is desk
+    assert ws.desk_states() == {first.id: "working", ws.library.current.id: "active"}
+    assert desk.bench.scratch != ws.focused.bench.scratch       # an emulator each
+    desk.session.running = False
+    ws.watching = 1
+    ws.tidy(time.time() + server.IDLE_DESK_S + 1)                # idle too long: closed, but not the one shown
+    assert list(ws.desks) == [ws.library.current.id]
+
+
+def test_too_many_desks_close_the_longest_idle(local_workspace, monkeypatch):
+    from specdev import server
+
+    monkeypatch.setattr(server, "MAX_DESKS", 2)
+    ws, _ = local_workspace
+    ids = []
+    for name in ("a", "b", "c"):
+        project = ws.library.current
+        (project.programs / f"{name}.bas").write_text("10 PRINT 1\n")
+        ids.append(project.id)
+        ws.switch(None)
+    assert len(ws.desks) == 2 and ws.library.current.id in ws.desks and ids[0] not in ws.desks
+    for desk in ws.desks.values():
+        desk.session.running = True                              # all busy: no room for another
+    with pytest.raises(server.Refused):
+        ws.switch(ids[0])
+    for desk in ws.desks.values():
+        desk.session.running = False
 
 
 # -- share links ------------------------------------------------------------------------
