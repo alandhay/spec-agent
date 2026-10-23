@@ -53,11 +53,13 @@ def publish_page(out: dict[str, str]) -> None:
     config = {"auth": {"domain": out["AuthDomain"], "client": out["UserPoolClientId"], "cookie": "specdev_token"}}
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
         json.dump(config, fh)
-    aws("s3", "cp", fh.name, f"s3://{out['Bucket']}/site/api/config", "--content-type", "application/json")
+    aws("s3", "cp", fh.name, f"s3://{out['Bucket']}/site/api/config", "--content-type", "application/json",
+        "--cache-control", "no-cache")
     Path(fh.name).unlink()
     for page in ("index.html", "admin.html"):
         aws("s3", "cp", str(ROOT / "specdev" / "static" / page), f"s3://{out['Bucket']}/site/{page}",
-            "--content-type", "text/html; charset=utf-8")
+            "--content-type", "text/html; charset=utf-8",
+            "--cache-control", "no-cache")    # browsers check for a new version each time, so a publish shows at once
     # The browser emulator that share links play in (JSSpeccy, pinned by its checksum in specdev/share.py).
     sys.path.insert(0, str(ROOT))
     from specdev.share import CONTENT_TYPES, player_files
