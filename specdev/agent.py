@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from claude_agent_sdk import (
+    AgentDefinition,
     AssistantMessage,
     CanUseToolShadowedWarning,
     ClaudeAgentOptions,
@@ -44,9 +45,13 @@ from . import debugger, sandbox
 from .bench import Bench, BenchError
 from .memory import Memory
 
-PROMPT = (Path(__file__).resolve().parent / "prompt.md").read_text(encoding="utf-8")
+PROMPT = (Path(__file__).resolve().parent / "prompt.md").read_text(encoding="utf-8")          # the lead
+CODER_PROMPT = (Path(__file__).resolve().parent / "coder.md").read_text(encoding="utf-8")    # its specialist
+CODER = "spectrum-coder"
 SERVER = "spectrum"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
+SUBAGENT_TOOL = "Agent"            # how the lead calls the coder
+EMULATOR_TOOLS = ["run_program", "read_screen", "screenshot", "press_keys", "type_text", "assemble", "debug_program"]
 _OPEN = object()
 _SLEEP = object()
 LIVE_TAIL = 4000                    # characters of a part-written block sent to the page
@@ -245,6 +250,8 @@ def make_guard(root: Path):
         return second_program(root, args.get("file_path", "")) if name == "Write" else None
 
     async def guard(name: str, args: dict[str, Any], context: Any):
+        if name == SUBAGENT_TOOL:
+            return PermissionResultAllow()
         if name not in FILE_TOOLS:
             return PermissionResultDeny(message=f"{name} is not available here.")
         why = refusal(name, args)
@@ -395,8 +402,20 @@ class Session:
             cli_path=self._launcher() if sandbox.enabled() else None,
             model=os.environ.get("SPECDEV_MODEL") or None,
             cwd=str(self.bench.programs),
-            tools=FILE_TOOLS,
+            tools=[*FILE_TOOLS, SUBAGENT_TOOL],
             allowed_tools=[f"mcp__{SERVER}"],
+            # The lead talks with the person and briefs the coder, which writes, runs and debugs the program;
+            # its steps and messages come through too, marked with the lead's call (see _show).
+            agents={CODER: AgentDefinition(
+                description="Specialist in ZX Spectrum programming (Sinclair BASIC and Z80) who writes, runs, tests "
+                            "and debugs programs on the emulator. Give it a complete brief; it reports back.",
+                prompt=CODER_PROMPT,
+                tools=[*FILE_TOOLS, *(f"mcp__{SERVER}__{name}" for name in EMULATOR_TOOLS)],
+                background=False)},      # the lead waits for its report (in the background its steps never show)
+            forward_subagent_text=True,
+            # The coder must finish within the lead's turn: run in the background, its report would come in a
+            # turn of its own after this request had already been marked finished.
+            env={"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
             can_use_tool=guard,
             hooks={"PreToolUse": [HookMatcher(matcher="|".join(FILE_TOOLS), hooks=[hook])]},
             resume=self._resume,
@@ -493,17 +512,19 @@ class Session:
                 self._show_partial(message.event)
         elif isinstance(message, AssistantMessage):
             self._answered = True
+            by = {"within": message.parent_tool_use_id} if message.parent_tool_use_id else {}
             for block in message.content:
-                self._finished("text" if isinstance(block, TextBlock) else
-                               "thinking" if isinstance(block, ThinkingBlock) else "tool")
+                if not by:                  # the reply being written is the lead's; the coder's arrive whole
+                    self._finished("text" if isinstance(block, TextBlock) else
+                                   "thinking" if isinstance(block, ThinkingBlock) else "tool")
                 if isinstance(block, TextBlock) and block.text.strip():
-                    self.emit("text", text=block.text)
+                    self.emit("text", text=block.text, **by)
                 elif isinstance(block, ThinkingBlock) and block.thinking.strip():
-                    self.emit("thinking", text=block.thinking)
+                    self.emit("thinking", text=block.thinking, **by)
                 elif isinstance(block, ToolUseBlock):
                     self._tools.append(block.name.removeprefix(f"mcp__{SERVER}__"))
                     self._tool_names[block.id] = block.name.removeprefix(f"mcp__{SERVER}__")
-                    self.emit("tool", id=block.id, name=block.name.removeprefix(f"mcp__{SERVER}__"), input=block.input)
+                    self.emit("tool", id=block.id, name=block.name.removeprefix(f"mcp__{SERVER}__"), input=block.input, **by)
         elif isinstance(message, UserMessage) and isinstance(message.content, list):
             for block in message.content:
                 if isinstance(block, ToolResultBlock):

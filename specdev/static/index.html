@@ -199,6 +199,9 @@
 
   /* 7 · step rows: consecutive tool calls in one block */
   .steps { display: flex; flex-direction: column; gap: 1px; border-radius: 6px; overflow: hidden; }
+  /* what the coder (the lead's specialist) does: indented under the lead's CODER row */
+  .steps.sub, .msg.sub { margin-left: 16px; }
+  .msg.sub { padding-left: 12px; border-left: 2px solid #34363d; }
   .step .row { width: 100%; display: flex; align-items: stretch; gap: 10px; padding: 9px 12px; background: var(--raised);
     border: 0; border-radius: 0; text-align: left; color: var(--text); }
   .step .row:hover, .step.hl .row { background: #25272d; }
@@ -606,7 +609,7 @@ function showEmpty() {
 // Each tool call is a row: a coloured bar for its kind, a label, and its result on the right.
 // Consecutive calls share one block; reads of files collapse into one "+N reads" row.
 const BAR = { green: "var(--zx-green)", red: "var(--zx-red)", cyan: "var(--zx-cyan)", yellow: "var(--zx-yellow)",
-              magenta: "var(--zx-magenta)", grey: "#3a3d45" };
+              magenta: "var(--zx-magenta)", grey: "#3a3d45", coder: "var(--accent)" };
 const READS = ["Read", "Glob", "Grep"];
 let steps = {}, group = null, readsRow = null, explainNext = null, lastStepLabel = "";
 
@@ -638,6 +641,9 @@ function describe(name, inp) {
     case "assemble": return { label: "ASSEMBLE " + base(inp.file), bar: "green", value: "" };
     case "remember": return { label: "REMEMBER", bar: "magenta", value: inp.note || "" };
     case "forget": return { label: "FORGET", bar: "magenta", value: "note " + inp.number };
+    case "Agent": return { label: "CODER", bar: "coder", value: inp.description || "" };
+    case "describe_project": return { label: "DESCRIBE PROJECT", bar: "magenta", value: inp.name || "" };
+    case "new_project": return { label: "NEW PROJECT", bar: "magenta", value: inp.name || "" };
     default: return { label: name.replace(/_/g, " "), bar: "grey", value: "" };
   }
 }
@@ -675,7 +681,9 @@ function makeStep(name, inp, id) {
 }
 
 function addTool(e) {
-  if (!group || log.lastElementChild !== group) { group = el("div", "steps"); readsRow = null; log.append(group); }
+  if (!group || log.lastElementChild !== group || group.within !== e.within) {
+    group = el("div", "steps" + (e.within ? " sub" : "")); group.within = e.within; readsRow = null; log.append(group);
+  }
   if (READS.includes(e.name)) {   // reads of files collapse into one row
     if (!readsRow || group.lastElementChild !== readsRow.el) {
       readsRow = makeStep("reads", {}, null);
@@ -727,7 +735,8 @@ function addResult(e) {
   // A file written or changed says only that it was; that stays with the details. Everything else shows.
   const into = !e.error && ["Write", "Edit"].includes(step.name) ? step.details : step.body;
   into.append(el("div", "label", e.error ? "Problem" : "Result"));
-  const text = (e.text || "").replace(/^\[Image: source: [^\]\n]*\]\s*$/gm, "").trim();   // where the tooling kept the picture
+  const text = (e.text || "").replace(/^\[Image: source: [^\]\n]*\]\s*$/gm, "")          // where the tooling kept the picture
+    .replace(/\s*agentId: \S+\s*(<usage>[\s\S]*?<\/usage>)?\s*$/, "").trim();                 // the coder's bookkeeping
   if (text) into.append(el("pre", report !== undefined ? "screen" : "", text));
   for (const src of e.images || []) { const img = el("img"); img.src = src; img.alt = "Screenshot"; into.append(img); }
   if (report !== undefined) showReport(report, ok);
@@ -749,9 +758,9 @@ function addEvent(e) {
       explainNext.el.insertBefore(why, explainNext.details);
       explainNext = null;
     }
-    log.append(el("div", "msg text", e.text));
+    log.append(el("div", "msg text" + (e.within ? " sub" : ""), e.text));
   } else if (e.kind === "thinking") {
-    const t = el("div", "msg thinking", e.text);
+    const t = el("div", "msg thinking" + (e.within ? " sub" : ""), e.text);
     t.onclick = () => t.classList.toggle("open");
     log.append(t);
   } else if (e.kind === "error") log.append(el("div", "msg error", e.text));
@@ -779,7 +788,7 @@ function showLive(blocks) {
     if (b.kind === "tool") {
       const file = (/"(?:file_path|file)"\s*:\s*"([^"]*)"/.exec(b.text) || [])[1];
       const label = ["Write", "Edit"].includes(b.name) ? "WRITING " + (base(file) || "") :
-        b.name === "run_program" ? "RUNNING " + (file || "") : (b.name || "tool").replace(/_/g, " ");
+        b.name === "run_program" ? "RUNNING " + (file || "") : b.name === "Agent" ? "BRIEFING THE CODER" : (b.name || "tool").replace(/_/g, " ");
       const step = makeStep(b.name || "tool", {}, null);
       step.el.querySelector(".lbl").textContent = label;
       lastStepLabel = label;
