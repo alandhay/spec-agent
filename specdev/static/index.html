@@ -179,11 +179,14 @@
   .step.good .val { color: var(--good); }
   .step.bad .val { color: var(--bad-text); }
   .step .why { background: var(--raised); color: var(--muted); font-size: 13px; padding: 0 12px 9px 26px; margin-top: -1px; }
-  .step .body { background: #14161a; padding: 10px 12px; display: grid; gap: 8px; font-size: 12.5px; }
-  .step .body .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; }
-  .step pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; color: var(--text-2); }
-  .step pre.screen { background: #000; color: #d8d8d8; padding: 8px; border-radius: 5px; white-space: pre; }
-  .step .body img { max-width: 100%; image-rendering: pixelated; border-radius: 5px; display: block; }
+  .step .body, .step .details { background: #14161a; padding: 10px 12px; display: grid; gap: 8px; font-size: 12.5px; min-width: 0; }
+  .step .body:empty { display: none; }
+  .step .details { border-bottom: 1px solid var(--line); }
+  .step .details pre { max-height: 340px; overflow: auto; }
+  .step .body .label, .step .details .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; }
+  .step pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+  .step pre.screen { background: #000; color: #d8d8d8; padding: 8px; border-radius: 5px; white-space: pre; overflow-x: auto; }
+  .step .body img { width: 100%; max-width: 640px; image-rendering: pixelated; border-radius: 5px; display: block; }
 
   /* 8 · the composer */
   .attached { border-top: 1px solid var(--line); padding: 8px 12px; display: flex; gap: 10px; align-items: center; font-size: 13px; }
@@ -607,14 +610,16 @@ function makeStep(name, inp, id) {
   const row = el("button", "row");
   const bar = el("i", "bar"), lbl = el("span", "lbl", d.label), val = el("span", "val", "now");
   row.append(bar, lbl, val);
-  const body = el("div", "body"); body.hidden = true;
+  // What it was asked (and, for a file it wrote, the text) opens with a click; what came back is always shown.
+  const details = el("div", "details"); details.hidden = true;
+  const body = el("div", "body");
   const shown = Object.assign({}, inp);
   for (const key of ["content", "new_string", "old_string"]) if (shown[key]) shown[key] = shown[key].length + " characters";
-  body.append(el("div", "label", "Asked"), el("pre", "", JSON.stringify(shown, null, 1)));
-  if (inp.content) body.append(el("pre", "", inp.content));
-  row.onclick = () => { body.hidden = !body.hidden; };
-  node.append(row, body);
-  const step = { id, name, input: inp, el: node, bar, val, body, d };
+  details.append(el("div", "label", "Asked"), el("pre", "", JSON.stringify(shown, null, 1)));
+  if (inp.content) details.append(el("pre", "", inp.content));
+  row.onclick = () => { details.hidden = !details.hidden; };
+  node.append(row, details, body);
+  const step = { id, name, input: inp, el: node, bar, val, body, details, d };
   node.step = step;
   lastStepLabel = d.label;
   return step;
@@ -627,14 +632,14 @@ function addTool(e) {
       readsRow = makeStep("reads", {}, null);
       readsRow.el.classList.remove("pending");
       readsRow.bar.style.background = BAR.grey;
-      readsRow.body.replaceChildren();
+      readsRow.details.replaceChildren();
       readsRow.count = 0;
       group.append(readsRow.el);
     }
     readsRow.count += 1;
     readsRow.el.querySelector(".lbl").textContent = "+" + readsRow.count + (readsRow.count === 1 ? " read" : " reads");
     readsRow.val.textContent = base(e.input.file_path || e.input.path) || e.input.pattern || "";
-    readsRow.body.append(el("div", "label", e.name + " " + (e.input.file_path ? base(e.input.file_path) : e.input.pattern || "")));
+    readsRow.details.append(el("div", "label", e.name + " " + (e.input.file_path ? base(e.input.file_path) : e.input.pattern || "")));
     steps[e.id] = { reads: readsRow };
     return;
   }
@@ -670,10 +675,12 @@ function addResult(e) {
   step.val.textContent = value; step.val.title = value;
   step.el.classList.toggle("good", ok && (step.name === "run_program" || step.name === "debug_program"));
   step.el.classList.toggle("bad", !ok);
-  step.body.append(el("div", "label", e.error ? "Problem" : "Result"));
-  if (e.text) step.body.append(el("pre", report !== undefined ? "screen" : "", e.text));
-  for (const src of e.images || []) { const img = el("img"); img.src = src; step.body.append(img); }
-  if (!ok && !replaying) step.body.hidden = false;   // a failure opens as it happens (not when an old chat is replayed)
+  // A file written or changed says only that it was; that stays with the details. Everything else shows.
+  const into = !e.error && ["Write", "Edit"].includes(step.name) ? step.details : step.body;
+  into.append(el("div", "label", e.error ? "Problem" : "Result"));
+  const text = (e.text || "").replace(/^\[Image: source: [^\]\n]*\]\s*$/gm, "").trim();   // where the tooling kept the picture
+  if (text) into.append(el("pre", report !== undefined ? "screen" : "", text));
+  for (const src of e.images || []) { const img = el("img"); img.src = src; img.alt = "Screenshot"; into.append(img); }
   if (report !== undefined) showReport(report, ok);
 }
 
@@ -690,7 +697,7 @@ function addEvent(e) {
   } else if (e.kind === "text") {
     if (explainNext) {                         // the agent's first sentence after a failed run explains it
       const why = el("div", "why", (/^[^.!?\n]*[.!?]?/.exec(e.text.trim()) || [""])[0]);
-      explainNext.el.insertBefore(why, explainNext.body);
+      explainNext.el.insertBefore(why, explainNext.details);
       explainNext = null;
     }
     log.append(el("div", "msg text", e.text));
