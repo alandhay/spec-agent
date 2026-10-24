@@ -148,6 +148,15 @@ def people(data: Path, pool: Pool | None, account) -> list[dict]:
 # model), person.json and their projects' project.json. Days are UTC.
 
 DAY = 86400
+TOKEN_KINDS = ("input", "cache_read", "cache_write", "output")
+
+
+def family(model: str) -> str:
+    """A model id as the dashboard groups it: Haiku, Sonnet, Opus (any version), else the id itself."""
+    for name in ("haiku", "sonnet", "opus", "fable"):
+        if name in model.lower():
+            return name.capitalize()
+    return model
 
 
 def _requests(home: Path) -> list[dict]:
@@ -203,7 +212,8 @@ def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
 
     # Day by day: cost, requests, people who asked for something, agent time, failures, tokens by kind.
     series = {key: [0.0] * days for key in ("cost", "requests", "seconds", "failed", "input", "cache_read",
-                                            "cache_write", "output")}
+                                            "cache_write", "output", "calls_lead", "calls_coder")}
+    by_model: dict[str, dict] = {}
     active = [set() for _ in range(days)]
     for r in requests:
         d = int(r["end"] // DAY) - first_day
@@ -215,10 +225,36 @@ def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
             for kind, count in (r.get("tokens") or {}).items():
                 if kind in series:
                     series[kind][d] += count
+            calls = r.get("calls") or {}
+            series["calls_lead"][d] += calls.get("lead", 0)
+            series["calls_coder"][d] += calls.get("coder", 0)
+            for model, spent in (r.get("models") or {}).items():
+                m = by_model.setdefault(family(model), {"cost": [0.0] * days, "tokens": [0] * days})
+                m["cost"][d] += float(spent.get("cost") or 0)
+                m["tokens"][d] += sum(int(spent.get(kind) or 0) for kind in TOKEN_KINDS)
             active[d].add(r["person"])
     series = {key: [round(v, 4) for v in values] for key, values in series.items()}
     series["active"] = [len(a) for a in active]
     series["days"] = [time.strftime("%Y-%m-%d", time.gmtime((first_day + i) * DAY)) for i in range(days)]
+
+    # Time: minutes the service was up, emulators ran, agents worked, desks were open (server.count_minute).
+    usage = _read(data / "usage.json", {})
+    for key in ("service", "fuse", "agent", "desks"):
+        series[key + "_hours"] = [round(usage.get(day, {}).get(key, 0) / 60, 2) for day in series["days"]]
+    weeks = []
+    monday = today - (today + 3) % 7                  # day 0 (1970-01-01) was a Thursday
+    for w in range(11, -1, -1):
+        start = monday - 7 * w
+        span = [time.strftime("%Y-%m-%d", time.gmtime((start + i) * DAY)) for i in range(7)]
+        weeks.append({"week": span[0], **{key: round(sum(usage.get(day, {}).get(key, 0) for day in span) / 60, 1)
+                                           for key in ("service", "fuse", "agent", "desks")}})
+    usage_hours = lambda key, span=None: round(sum(v.get(key, 0) for day, v in usage.items() if isinstance(v, dict)
+                                             and (span is None or day >= time.strftime("%Y-%m-%d", time.gmtime(now - span * DAY))))
+                                         / 60, 1)
+    fuse_people: dict[str, int] = {}
+    for v in usage.values():
+        for who, minutes in (v.get("fuse_by_person") or {}).items() if isinstance(v, dict) else ():
+            fuse_people[who] = fuse_people.get(who, 0) + minutes
 
     # Concurrency: the most requests running at once in each hour of the last 14 days.
     hours = 14 * 24
@@ -252,10 +288,25 @@ def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
     for r in requests:
         for name in r.get("tools") or []:
             tools[name] = tools.get(name, 0) + 1
+        recent = {span: r["end"] > now - span * DAY for span in (7, 30)}
         for model, spent in (r.get("models") or {}).items():
-            m = models.setdefault(model, {"cost": 0.0, "requests": 0})
-            m["cost"] = round(m["cost"] + float(spent.get("cost") or 0), 4)
+            m = models.setdefault(family(model), {"cost": 0.0, "requests": 0, "cost_7": 0.0, "cost_30": 0.0,
+                                                  "tokens_7": 0, "tokens_30": 0, "ids": [],
+                                                  **{kind: 0 for kind in TOKEN_KINDS}})
+            cost, tokens = float(spent.get("cost") or 0), sum(int(spent.get(kind) or 0) for kind in TOKEN_KINDS)
+            m["cost"] += cost
             m["requests"] += 1
+            for kind in TOKEN_KINDS:
+                m[kind] += int(spent.get(kind) or 0)
+            for span in (7, 30):
+                if recent[span]:
+                    m[f"cost_{span}"] += cost
+                    m[f"tokens_{span}"] += tokens
+            if model not in m["ids"]:
+                m["ids"].append(model)
+    for m in models.values():
+        for key in ("cost", "cost_7", "cost_30"):
+            m[key] = round(m[key], 4)
     seen = [p for p in people if p.get("last")]
     return {
         "now": now,
@@ -270,7 +321,16 @@ def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
             "active_30": len({r["person"] for r in window(30)}),
             "new_30": sum(1 for p in seen if (p.get("first") or 0) > now - 30 * DAY),
             "peak_14": max(peak) if peak else 0,
+            "uptime": usage_hours("service"), "uptime_7": usage_hours("service", 7), "uptime_30": usage_hours("service", 30),
+            "fuse": usage_hours("fuse"), "fuse_7": usage_hours("fuse", 7), "agent": usage_hours("agent"), "agent_7": usage_hours("agent", 7),
+            "counting_since": min((day for day in usage if isinstance(usage[day], dict)), default=None),
+            "calls_90": int(sum(series["calls_lead"]) + sum(series["calls_coder"])),
+            "calls_30": int(sum(series["calls_lead"][-30:]) + sum(series["calls_coder"][-30:])),
+            "calls_coder_30": int(sum(series["calls_coder"][-30:])),
         },
+        "weeks": weeks,
+        "by_model": {name: {"cost": [round(v, 4) for v in m["cost"]], "tokens": m["tokens"]} for name, m in by_model.items()},
+        "fuse_by_person": {who: round(minutes / 60, 1) for who, minutes in fuse_people.items()},
         "series": series,
         "concurrency": {"first_hour": first_hour * 3600, "peak": peak},
         "week": week,

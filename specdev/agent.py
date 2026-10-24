@@ -290,6 +290,7 @@ class Session:
         self._gate = gate                   # says why a new request may not start, or None
         self._on_done = on_done             # given a record of each finished request (what, tools, cost)
         self._request, self._tools = "", []
+        self._calls: dict[str, set] = {"lead": set(), "coder": set()}
         self._live: dict[int, dict] = {}    # what the agent is part-way through saying, by block number
         self._resume = resume               # the agent session to pick up again
         self._answered = False              # has the agent said anything for the current request?
@@ -459,6 +460,7 @@ class Session:
             text, self._request = item
             self._set_running(True)
             self._tools, self._answered = [], False
+            self._calls = {"lead": set(), "coder": set()}   # the model's replies this request (one per call)
             try:
                 for attempt in (1, 2):
                     self._retry = False
@@ -525,6 +527,7 @@ class Session:
         elif isinstance(message, AssistantMessage):
             self._answered = True
             by = {"within": message.parent_tool_use_id} if message.parent_tool_use_id else {}
+            self._calls["coder" if by else "lead"].add(message.message_id or id(message))
             for block in message.content:
                 if not by:                  # the reply being written is the lead's; the coder's arrive whole
                     self._finished("text" if isinstance(block, TextBlock) else
@@ -554,7 +557,8 @@ class Session:
                                "seconds": round(message.duration_ms / 1000, 1), "turns": message.num_turns,
                                "tools": self._tools, "cost": message.total_cost_usd or 0,
                                "session": self._resume,
-                               "failed": bool(message.is_error), **_usage(message)})
+                               "failed": bool(message.is_error), **_usage(message),
+                               "calls": {who: len(ids) for who, ids in self._calls.items()}})
             self.emit("done", seconds=round(message.duration_ms / 1000, 1), turns=message.num_turns,
                       cost=message.total_cost_usd, error=message.is_error,
                       text=(message.result or "") if message.is_error else "")

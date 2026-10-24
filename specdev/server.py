@@ -619,10 +619,37 @@ def workspace(user: str) -> Workspace:
         return WORKSPACES[user]
 
 
+USAGE = DATA / "usage.json"            # minutes counted each day: the service up, emulators, agents, desks, pages
+
+
+def count_minute(now: float) -> None:
+    """Add this minute to the day's counts (the admin dashboard's uptime and emulator time)."""
+    day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    try:
+        usage = json.loads(USAGE.read_text())
+    except (OSError, ValueError):
+        usage = {}
+    counts = usage.setdefault(day, {})
+    desks = [(ws, desk) for ws in list(WORKSPACES.values()) for desk in list(ws.desks.values())]
+    fuse = [ws.home.name for ws, desk in desks if desk.bench.running]
+    for key, minutes in (("service", 1), ("fuse", len(fuse)), ("agent", running_requests()), ("desks", len(desks)),
+                         ("pages", sum(1 for ws in list(WORKSPACES.values()) if ws.watching))):
+        counts[key] = counts.get(key, 0) + minutes
+    people = counts.setdefault("fuse_by_person", {})
+    for person in fuse:
+        people[person] = people.get(person, 0) + 1
+    try:
+        USAGE.parent.mkdir(parents=True, exist_ok=True)
+        USAGE.write_text(json.dumps(usage))
+    except OSError:
+        pass
+
+
 def _janitor() -> None:
-    """Close idle desks and put workbenches no page is watching to sleep (see Workspace.tidy)."""
+    """Close idle desks and put workbenches no page is watching to sleep (see Workspace.tidy); count the minute."""
     while True:
         time.sleep(60)
+        count_minute(time.time())
         if running_requests() or any(ws.watching for ws in list(WORKSPACES.values())):
             in_use()                        # agents at work, or a page open: the service stays up
         for ws in list(WORKSPACES.values()):

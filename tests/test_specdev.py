@@ -784,3 +784,43 @@ def test_dashboard_figures(tmp_path):
     assert d["tools"] == {"run_program": 4}
     alice_snake = next(p for p in d["projects"] if p["person"] == ALICE)
     assert alice_snake["requests"] == 2 and alice_snake["cost"] == 2.0
+
+
+def test_dashboard_time_calls_and_models(tmp_path):
+    now = 1_800_000_000.0
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    earlier = time.strftime("%Y-%m-%d", time.gmtime(now - 20 * 86400))
+    (tmp_path / "usage.json").write_text(json.dumps({
+        today: {"service": 120, "fuse": 90, "agent": 30, "desks": 100, "fuse_by_person": {ALICE: 90}},
+        earlier: {"service": 600, "fuse": 0, "agent": 0, "desks": 0}}))
+    home = tmp_path / ALICE
+    home.mkdir()
+    models = {"global.anthropic.claude-sonnet-5": {"cost": 0.30, "input": 10, "cache_read": 1000, "cache_write": 200, "output": 90},
+              "claude-haiku-5-5-20260101": {"cost": 0.01, "input": 5, "cache_read": 0, "cache_write": 0, "output": 5}}
+    (home / "log.jsonl").write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60)), "request": "x",
+                                                "seconds": 30, "cost": 0.31, "models": models,
+                                                "calls": {"lead": 3, "coder": 7}}) + "\n")
+    d = admin.stats(tmp_path, now=now)
+    t = d["totals"]
+    assert (t["uptime"], t["uptime_7"], t["fuse"], t["fuse_7"], t["agent_7"]) == (12.0, 2.0, 1.5, 1.5, 0.5)
+    assert t["counting_since"] == earlier and d["fuse_by_person"] == {ALICE: 1.5}
+    assert d["series"]["service_hours"][-1] == 2.0 and d["weeks"][-1]["fuse"] == 1.5
+    assert (t["calls_30"], t["calls_coder_30"]) == (10, 7)
+    assert set(d["models"]) == {"Sonnet", "Haiku"}                # grouped by family, whatever the id
+    sonnet = d["models"]["Sonnet"]
+    assert (sonnet["cost"], sonnet["cost_7"], sonnet["tokens_7"], sonnet["output"]) == (0.30, 0.30, 1300, 90)
+    assert d["by_model"]["Haiku"]["cost"][-1] == 0.01 and d["by_model"]["Sonnet"]["tokens"][-1] == 1300
+
+
+def test_minutes_are_counted(tmp_path, monkeypatch, local_workspace):
+    from specdev import server
+
+    ws, _ = local_workspace
+    monkeypatch.setattr(server, "USAGE", tmp_path / "usage.json")
+    monkeypatch.setitem(server.WORKSPACES, "local", ws)
+    ws.watching = 1
+    server.count_minute(1_800_000_000.0)
+    server.count_minute(1_800_000_060.0)
+    day = json.loads((tmp_path / "usage.json").read_text())["2027-01-15"]
+    assert (day["service"], day["desks"], day["pages"], day["fuse"]) == (2, 2, 2, 0)   # no emulator started here
+

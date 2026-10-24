@@ -316,6 +316,11 @@ class Bench:
         return getattr(self._emu, "audio", None)
 
     @property
+    def running(self) -> bool:
+        """Is an emulator running for this bench (for the minutes of emulator time counted)?"""
+        return self._emu is not None
+
+    @property
     def emulator_pid(self) -> int | None:
         return getattr(self._emu, "pid", None)
 

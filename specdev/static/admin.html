@@ -49,7 +49,7 @@
   .tile .k { color: var(--dim); font-size: 12px; }
   .tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0; }
   .tile .s { color: var(--muted); font-size: 12px; }
-  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; margin-bottom: 18px; }
   .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; position: relative; min-width: 0; }
   .chart.wide { grid-column: 1 / -1; }
   .chart h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
@@ -75,6 +75,7 @@
   .bars .b span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   h2.part { font-size: 15px; margin: 22px 0 10px; }
   .table.small table { min-width: 640px; }
+  td small.ids { display: block; color: var(--muted); font-size: 11px; }
 </style>
 </head>
 <body>
@@ -85,6 +86,15 @@
     <p class="say" id="dashSay">Loading the figures&hellip;</p>
     <div class="tiles" id="tiles"></div>
     <div class="charts" id="charts"></div>
+    <h2 class="part">Where the cost goes, by model</h2>
+    <p class="say">Recorded for every request since token logging began. Models are grouped by family (every version of Sonnet together); the ids are listed under each.</p>
+    <div class="table small"><table><thead><tr><th>Model</th><th>Requests</th><th>Cost</th><th>Share</th><th>Cost a day, 7 / 30 days</th>
+      <th>Tokens a day, 7 / 30 days</th><th>Fresh input</th><th>Cache reads</th><th>Cache writes</th><th>Output</th></tr></thead>
+      <tbody id="modelRows"></tbody></table></div>
+    <div class="charts" id="modelCharts" style="margin-top:12px"></div>
+    <h2 class="part">Time: the service, emulators and agents</h2>
+    <p class="say" id="timeSay"></p>
+    <div class="charts" id="timeCharts"></div>
     <h2 class="part">Projects by cost</h2>
     <div class="table small"><table><thead><tr><th>Project</th><th>Person</th><th>Requests</th><th>Cost</th><th>Per request</th><th>Last changed</th></tr></thead>
       <tbody id="projectRows"></tbody></table></div>
@@ -210,6 +220,8 @@ const NS = "http://www.w3.org/2000/svg";
 const svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
 const num = v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e4 ? Math.round(v / 1e3) + "k" : v >= 1e3 ? (v / 1e3).toFixed(1) + "k" : String(Math.round(v * 100) / 100);
 const dollars = v => "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+const hrs = v => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + " h";
+const MODEL_COLOURS = { Sonnet: "var(--s1)", Haiku: "var(--s2)", Opus: "var(--s3)" };   // fixed per model, never by rank
 const rolling = (values, n) => values.map((_, i) => { const w = values.slice(Math.max(0, i - n + 1), i + 1); return w.reduce((a, b) => a + b, 0) / n; });
 function niceMax(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v); }
 
@@ -347,7 +359,11 @@ async function loadStats() {
     tile("People", String(t.people), t.active_7 + " active this week · " + t.active_30 + " this month"),
     tile("Failed requests", t.requests_30 ? Math.round(100 * t.failed_30 / t.requests_30) + "%" : "–", t.failed_30 + " in 30 days"),
     tile("Most at once", String(t.peak_14), "requests running together, last 14 days"),
-    tile("Right now", String(live.running || 0), (live.desks || 0) + " projects with a desk · " + (live.people_online || 0) + " people online"),
+    tile("Right now", String(live.running || 0), (live.desks || 0) + (live.desks === 1 ? " project" : " projects") + " with a desk · " + (live.people_online || 0) + (live.people_online === 1 ? " person" : " people") + " online"),
+    tile("Uptime, last 7 days", hrs(t.uptime_7), hrs(t.uptime) + " since counting began"),
+    tile("Emulator time, 7 days", hrs(t.fuse_7), hrs(t.fuse) + " in all (each Fuse counted)"),
+    tile("Agents working, 7 days", hrs(t.agent_7), hrs(t.agent) + " in all"),
+    tile("Model calls, 30 days", String(t.calls_30), t.calls_30 ? Math.round(100 * t.calls_coder_30 / t.calls_30) + "% by the coder" : "counted from now on"),
   );
   const box = $("charts"); box.replaceChildren();
   const labels = s.days.map(day => day.slice(5));
@@ -364,7 +380,48 @@ async function loadStats() {
            { name: "Cache reads", values: s.cache_read, color: "var(--s3)" }, { name: "Output", values: s.output, color: "#c98500" }] });
   heat(box, d.week);
   barList(box, "Tools the agents use", "Calls, all time", Object.entries(d.tools).slice(0, 12));
-  barList(box, "Cost by model", "From now on, including the coder", Object.entries(d.models).map(([m, v]) => [m, v.cost]), dollars);
+  // Where the cost goes, by model.
+  const models = Object.entries(d.models).sort((a, b) => b[1].cost - a[1].cost);
+  const spentByModels = models.reduce((a, [, m]) => a + m.cost, 0);
+  $("modelRows").replaceChildren(...models.map(([name, m]) => {
+    const tr = el("tr"), who = el("td", "", name);
+    who.append(el("small", "ids", m.ids.join(", ")));
+    tr.append(who, el("td", "num", m.requests), el("td", "num", dollars(m.cost)),
+              el("td", "num", spentByModels ? Math.round(100 * m.cost / spentByModels) + "%" : "–"),
+              el("td", "num", dollars(m.cost_7 / 7) + " / " + dollars(m.cost_30 / 30)),
+              el("td", "num", num(m.tokens_7 / 7) + " / " + num(m.tokens_30 / 30)),
+              ...["input", "cache_read", "cache_write", "output"].map(k => el("td", "num", num(m[k]))));
+    return tr;
+  }));
+  if (!models.length) { const tr = el("tr"); const td = el("td", "", "Nothing yet: token logging began with the last deploy."); td.colSpan = 10; tr.append(td); $("modelRows").replaceChildren(tr); }
+  const mbox = $("modelCharts"); mbox.replaceChildren();
+  const order = Object.keys(MODEL_COLOURS), rank = n => order.includes(n) ? order.indexOf(n) : order.length;
+  const names = Object.keys(d.by_model).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const colour = (name, i) => MODEL_COLOURS[name] || ["#c98500", "#d55181", "#9085e9"][i % 3];
+  chart(mbox, { title: "Cost per day, by model", labels, fmt: dollars, tickEvery: 14,
+    bars: names.map((n, i) => ({ name: n, values: d.by_model[n].cost, color: colour(n, i) })) });
+  chart(mbox, { title: "Cost a day, 7-day average, by model", labels, fmt: dollars, tickEvery: 14,
+    lines: names.map((n, i) => ({ name: n, values: rolling(d.by_model[n].cost, 7), color: colour(n, i) })) });
+  chart(mbox, { title: "Tokens per day, by model", sub: "All kinds together", labels, tickEvery: 14,
+    bars: names.map((n, i) => ({ name: n, values: d.by_model[n].tokens, color: colour(n, i) })) });
+  chart(mbox, { title: "Tokens a day, 7-day average, by model", labels, tickEvery: 14,
+    lines: names.map((n, i) => ({ name: n, values: rolling(d.by_model[n].tokens, 7), color: colour(n, i) })) });
+  chart(mbox, { title: "Model calls per day", sub: "Each reply from the model is one call: the lead's, and its coder's", labels, tickEvery: 14, whole: true,
+    bars: [{ name: "Lead", values: s.calls_lead, color: "var(--s1)" }, { name: "Coder", values: s.calls_coder, color: "var(--s2)" }] });
+  barList(mbox, "Emulator time by person", "Hours Fuse ran for each person, since counting began",
+    Object.entries(d.fuse_by_person).sort((a, b) => b[1] - a[1]).map(([who, h]) => [(d.people.find(p => p.id === who) || {}).email || who, h]), hrs);
+
+  // Time: the service, emulators and agents (counted each minute by the service).
+  $("timeSay").textContent = t.counting_since ? "Counted by the service each minute since " + t.counting_since +
+    ". Emulator time counts each running Fuse, so it can exceed the uptime." : "Counting begins with the next deploy.";
+  const tbox = $("timeCharts"); tbox.replaceChildren();
+  chart(tbox, { title: "Hours per day", labels, tickEvery: 14, fmt: hrs,
+    lines: [{ name: "Service up", values: s.service_hours, color: "var(--s1)" }, { name: "Fuse running", values: s.fuse_hours, color: "var(--s2)" },
+            { name: "Agents working", values: s.agent_hours, color: "var(--s3)" }] });
+  chart(tbox, { title: "Hours per week", sub: "Weeks starting Monday (UTC), last 12", labels: d.weeks.map(w => w.week.slice(5)), tickEvery: 2, fmt: hrs,
+    lines: [{ name: "Service up", values: d.weeks.map(w => w.service), color: "var(--s1)" }, { name: "Fuse running", values: d.weeks.map(w => w.fuse), color: "var(--s2)" },
+            { name: "Agents working", values: d.weeks.map(w => w.agent), color: "var(--s3)" }] });
+
   $("projectRows").replaceChildren(...d.projects.filter(p => p.cost > 0).map(p => {
     const tr = el("tr");
     tr.append(el("td", "", p.name), el("td", "", p.person), el("td", "num", p.requests || "–"), el("td", "num", dollars(p.cost)),
