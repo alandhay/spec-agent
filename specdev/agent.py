@@ -554,10 +554,30 @@ class Session:
                                "seconds": round(message.duration_ms / 1000, 1), "turns": message.num_turns,
                                "tools": self._tools, "cost": message.total_cost_usd or 0,
                                "session": self._resume,
-                               "failed": bool(message.is_error)})
+                               "failed": bool(message.is_error), **_usage(message)})
             self.emit("done", seconds=round(message.duration_ms / 1000, 1), turns=message.num_turns,
                       cost=message.total_cost_usd, error=message.is_error,
                       text=(message.result or "") if message.is_error else "")
+
+
+TOKEN_KINDS = {"input_tokens": "input", "cache_read_input_tokens": "cache_read",
+               "cache_creation_input_tokens": "cache_write", "output_tokens": "output"}
+MODEL_TOKEN_KINDS = {"inputTokens": "input", "cacheReadInputTokens": "cache_read",
+                     "cacheCreationInputTokens": "cache_write", "outputTokens": "output"}
+
+
+def _usage(message: ResultMessage) -> dict:
+    """Where a request's cost went: its tokens by kind, and its cost and tokens by model (the coder's included)."""
+    out: dict[str, Any] = {}
+    tokens = {short: int((message.usage or {}).get(key) or 0) for key, short in TOKEN_KINDS.items()}
+    if any(tokens.values()):
+        out["tokens"] = tokens
+    models = {model: {"cost": round(float(spent.get("costUSD") or 0), 5),
+                      **{short: int(spent.get(key) or 0) for key, short in MODEL_TOKEN_KINDS.items()}}
+              for model, spent in (message.model_usage or {}).items() if isinstance(spent, dict)}
+    if models:
+        out["models"] = models
+    return out
 
 
 def _result_parts(content: Any) -> tuple[str, list[str]]:

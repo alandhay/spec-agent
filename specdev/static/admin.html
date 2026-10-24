@@ -37,11 +37,62 @@
     padding: 9px 16px; border-radius: 8px; cursor: pointer; max-width: 90vw; }
   .notice.good { background: #1d3a24; border-color: #2b5c3f; }
   [hidden] { display: none !important; }
+
+  /* the dashboard: tiles, then charts (SVG, drawn below), then tables. Colours: the data-viz palette's
+     dark steps, checked against this surface (blue, orange, aqua: categorical; blue ramp: magnitude). */
+  :root { --s1: #3987e5; --s2: #d95926; --s3: #199e70; --grid: #2a2d34; --muted: #7d828c; }
+  nav.tabs { display: flex; gap: 4px; margin: 0 0 16px; }
+  nav.tabs button { border-color: transparent; color: var(--dim); }
+  nav.tabs button.on { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tile .k { color: var(--dim); font-size: 12px; }
+  .tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .tile .s { color: var(--muted); font-size: 12px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; position: relative; min-width: 0; }
+  .chart.wide { grid-column: 1 / -1; }
+  .chart h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+  .chart .sub { color: var(--dim); font-size: 12px; margin-bottom: 8px; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-bottom: 6px; }
+  .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .legend i.box { height: 10px; width: 10px; border-radius: 2px; }
+  .vtip { position: absolute; pointer-events: none; background: #0d0e11; border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px;
+    font-size: 12px; z-index: 5; white-space: nowrap; }
+  .vtip b { display: block; margin-bottom: 3px; }
+  .vtip span { display: block; color: var(--dim); }
+  .vtip span i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .chart details { margin-top: 8px; font-size: 12px; color: var(--dim); }
+  .chart details table { min-width: 0; font-size: 12px; }
+  .chart details td, .chart details th { padding: 3px 8px; }
+  .chart .none { color: var(--muted); font-size: 13px; padding: 30px 0; text-align: center; }
+  .bars { display: grid; gap: 4px; }
+  .bars .b { display: grid; grid-template-columns: 130px 1fr 60px; gap: 8px; align-items: center; font-size: 12px; }
+  .bars .b span:first-child { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bars .b div { height: 10px; background: var(--s1); border-radius: 0 4px 4px 0; min-width: 2px; }
+  .bars .b span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  h2.part { font-size: 15px; margin: 22px 0 10px; }
+  .table.small table { min-width: 640px; }
 </style>
 </head>
 <body>
 <header><h1>SpecDev admin</h1><a href="/">Back to the workbench</a></header>
 <main>
+  <nav class="tabs"><button class="on" id="tabDash">Dashboard</button><button id="tabPeople">People</button></nav>
+  <section id="dash">
+    <p class="say" id="dashSay">Loading the figures&hellip;</p>
+    <div class="tiles" id="tiles"></div>
+    <div class="charts" id="charts"></div>
+    <h2 class="part">Projects by cost</h2>
+    <div class="table small"><table><thead><tr><th>Project</th><th>Person</th><th>Requests</th><th>Cost</th><th>Per request</th><th>Last changed</th></tr></thead>
+      <tbody id="projectRows"></tbody></table></div>
+    <h2 class="part">People by spend</h2>
+    <div class="table small"><table><thead><tr><th>Person</th><th>Requests</th><th>Spent, 30 days</th><th>Spent, all time</th><th>Per request</th><th>Last seen</th></tr></thead>
+      <tbody id="spendRows"></tbody></table></div>
+  </section>
+  <section id="peopleTab" hidden>
   <p class="say" id="say">Loading&hellip;</p>
   <form id="invite" hidden>
     <input type="email" id="email" placeholder="someone@example.com" required>
@@ -55,6 +106,7 @@
       <tbody id="people"></tbody>
     </table>
   </div>
+  </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -151,6 +203,184 @@ async function load() {
   $("people").replaceChildren(...data.people.flatMap(row));
   $("tableBox").hidden = false;
 }
+// -- the dashboard --------------------------------------------------------------------------------
+$("tabDash").onclick = () => { $("dash").hidden = false; $("peopleTab").hidden = true; $("tabDash").className = "on"; $("tabPeople").className = ""; };
+$("tabPeople").onclick = () => { $("dash").hidden = true; $("peopleTab").hidden = false; $("tabPeople").className = "on"; $("tabDash").className = ""; };
+const NS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+const num = v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e4 ? Math.round(v / 1e3) + "k" : v >= 1e3 ? (v / 1e3).toFixed(1) + "k" : String(Math.round(v * 100) / 100);
+const dollars = v => "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+const rolling = (values, n) => values.map((_, i) => { const w = values.slice(Math.max(0, i - n + 1), i + 1); return w.reduce((a, b) => a + b, 0) / n; });
+function niceMax(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v); }
+
+function tile(k, v, sub) { const t = el("div", "tile"); t.append(el("div", "k", k), el("div", "v", v), el("div", "s", sub || "")); return t; }
+
+// One chart: bars (stacked when several) and lines over a run of labelled slots, one y axis, a legend for two
+// or more series, a crosshair tooltip, and the numbers as a table underneath.
+function chart(box, { title, sub, labels, bars = [], lines = [], fmt = num, height = 180, wide = false, tickEvery = 7, whole = false }) {
+  const card = el("div", "chart" + (wide ? " wide" : ""));
+  card.append(el("h3", "", title));
+  if (sub) card.append(el("div", "sub", sub));
+  const series = [...bars, ...lines];
+  if (series.length > 1) {
+    const legend = el("div", "legend");
+    for (const sr of series) { const item = el("span"); const key = el("i", bars.includes(sr) ? "box" : ""); key.style.background = sr.color; item.append(key, sr.name); legend.append(item); }
+    card.append(legend);
+  }
+  box.append(card);
+  const total = labels.map((_, i) => bars.reduce((a, b) => a + b.values[i], 0));
+  let top = niceMax(Math.max(0, ...total, ...lines.flatMap(l => l.values)));
+  if (whole) top = Math.max(4, Math.ceil(top / 4) * 4);   // counts: whole numbers on the axis
+  if (top <= 0 || !series.some(sr => sr.values.some(v => v))) { card.append(el("div", "none", "Nothing to show yet.")); return; }
+  const W = Math.max(320, card.clientWidth - 28), H = height, L = 44, B = 22, T = 6;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": title });
+  const x0 = L, x1 = W - 4, step = (x1 - x0) / labels.length, y = v => T + (H - B - T) * (1 - v / top);
+  for (let g = 0; g <= 4; g++) {                       // a recessive grid, with the axis on the left
+    const v = top * g / 4;
+    svg.append(svgEl("line", { x1: x0, x2: x1, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 }));
+    const t = svgEl("text", { x: x0 - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = fmt(v); svg.append(t);
+  }
+  labels.forEach((lab, i) => {
+    if (i % tickEvery === 0) { const t = svgEl("text", { x: x0 + step * i + step / 2, y: H - 6, "text-anchor": "middle" }); t.textContent = lab; svg.append(t); }
+  });
+  const bw = Math.max(1, step - 2);                    // a 2px gap between bars
+  labels.forEach((_, i) => {
+    let base = 0;
+    bars.forEach((b, k) => {
+      const v = b.values[i];
+      if (!v) return;
+      const yTop = y(base + v), yBot = y(base), last = k === bars.length - 1 || !bars.slice(k + 1).some(o => o.values[i]);
+      const h = Math.max(1, yBot - yTop - (base ? 2 : 0));
+      const r = last ? Math.min(4, bw / 2, h) : 0;   // a rounded end only on the top of the stack
+      const x = x0 + step * i + 1, yy = yBot - h - (base ? 2 : 0);
+      svg.append(svgEl("path", { d: `M${x},${yy + h} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${yy + h} Z`, fill: b.color }));
+      base += v;
+    });
+  });
+  for (const l of lines) {
+    const d = l.values.map((v, i) => (i ? "L" : "M") + (x0 + step * i + step / 2).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+    svg.append(svgEl("path", { d, fill: "none", stroke: l.color, "stroke-width": 2, "stroke-linejoin": "round" }));
+  }
+  const cross = svgEl("line", { y1: T, y2: H - B, stroke: "#5a5f6a", "stroke-width": 1, visibility: "hidden" });
+  svg.append(cross);
+  const tip = el("div", "vtip"); tip.hidden = true;
+  const hit = svgEl("rect", { x: x0, y: T, width: x1 - x0, height: H - B - T, fill: "transparent" });
+  hit.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect(), i = Math.min(labels.length - 1, Math.max(0, Math.floor(((ev.clientX - r.left) * W / r.width - x0) / step)));
+    const cx = x0 + step * i + step / 2;
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    tip.replaceChildren(el("b", "", labels[i]));
+    for (const sr of series) { const row = el("span"); const key = el("i"); key.style.background = sr.color; row.append(key, sr.name + ": " + fmt(sr.values[i])); tip.append(row); }
+    tip.hidden = false;
+    const px = (cx / W) * r.width + 14;
+    tip.style.left = Math.min(px, card.clientWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = (ev.clientY - card.getBoundingClientRect().top + 12) + "px";
+  });
+  hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
+  svg.append(hit);
+  card.append(svg, tip);
+  const details = el("details"); details.append(el("summary", "", "Show as a table"));
+  const table = el("table"); const head = el("tr"); head.append(el("th", "", ""), ...series.map(sr => el("th", "", sr.name)));
+  table.append(head);
+  labels.forEach((lab, i) => { if (series.some(sr => sr.values[i])) { const tr = el("tr"); tr.append(el("td", "", lab), ...series.map(sr => el("td", "num", fmt(sr.values[i])))); table.append(tr); } });
+  details.append(table); card.append(details);
+}
+
+// When people work: weekday by hour, darker blue for more requests (one hue, from the surface up).
+function heat(box, week) {
+  const card = el("div", "chart"); card.append(el("h3", "", "When requests are made"), el("div", "sub", "Requests by weekday and hour (UTC), all time"));
+  box.append(card);
+  const most = Math.max(1, ...week.flat());
+  const W = Math.max(320, card.clientWidth - 28), cw = (W - 40) / 24, ch = 18, H = ch * 7 + 20;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Requests by weekday and hour" });
+  const tip = el("div", "vtip"); tip.hidden = true;
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  week.forEach((row, d) => {
+    const t = svgEl("text", { x: 0, y: d * ch + 13 }); t.textContent = days[d]; svg.append(t);
+    row.forEach((n, h) => {
+      const a = n ? 0.25 + 0.75 * n / most : 0;       // more requests, more of the blue over the surface
+      const cell = svgEl("rect", { x: 40 + h * cw + 1, y: d * ch + 1, width: cw - 2, height: ch - 2, rx: 2,
+                                   fill: n ? `rgba(57,135,229,${a.toFixed(2)})` : "#20232a" });
+      cell.addEventListener("mousemove", ev => {
+        tip.replaceChildren(el("b", "", `${days[d]} ${String(h).padStart(2, "0")}:00`), el("span", "", n + (n === 1 ? " request" : " requests")));
+        tip.hidden = false;
+        tip.style.left = Math.min(ev.clientX - card.getBoundingClientRect().left + 12, card.clientWidth - tip.offsetWidth - 8) + "px";
+        tip.style.top = (ev.clientY - card.getBoundingClientRect().top + 12) + "px";
+      });
+      cell.addEventListener("mouseleave", () => { tip.hidden = true; });
+      svg.append(cell);
+    });
+  });
+  [0, 6, 12, 18, 23].forEach(h => { const t = svgEl("text", { x: 40 + h * cw + cw / 2, y: H - 4, "text-anchor": "middle" }); t.textContent = String(h).padStart(2, "0"); svg.append(t); });
+  card.append(svg, tip);
+}
+
+function barList(box, title, sub, entries, fmt = num) {
+  const card = el("div", "chart"); card.append(el("h3", "", title), el("div", "sub", sub));
+  const list = el("div", "bars"), most = Math.max(1, ...entries.map(e => e[1]));
+  for (const [name, v] of entries) {
+    const row = el("div", "b"), bar = el("div");
+    bar.style.width = (100 * v / most) + "%";
+    const track = el("span"); track.append(bar);
+    row.append(el("span", "", name), track, el("span", "", fmt(v)));
+    row.title = name + ": " + fmt(v);
+    list.append(row);
+  }
+  if (!entries.length) list.append(el("div", "none", "Nothing to show yet."));
+  card.append(list); box.append(card);
+}
+
+async function loadStats() {
+  let r;
+  try { r = await fetch("/api/admin/stats"); } catch (err) { $("dashSay").textContent = "Could not reach the workbench."; return; }
+  if (!r.ok) { $("dashSay").textContent = r.status === 401 ? "Sign in on the workbench first." : "The figures are not available (" + r.status + ")."; return; }
+  const d = await r.json(), t = d.totals, s = d.series, live = d.live || {};
+  $("dashSay").textContent = "Worked out from every request in the log. Costs are the agent's own estimate at list price. Days are UTC.";
+  const avg7 = t.cost_7 / 7, avg30 = t.cost_30 / 30;
+  $("tiles").replaceChildren(
+    tile("Spent, last 7 days", dollars(t.cost_7), dollars(avg7) + " a day"),
+    tile("Spent, last 30 days", dollars(t.cost_30), dollars(avg30) + " a day"),
+    tile("Spent, all time", dollars(t.cost), t.requests + " requests"),
+    tile("Cost per request", dollars(t.median_cost), "median · 90% under " + dollars(t.p90_cost) + " · most " + dollars(t.max_cost)),
+    tile("Requests, 30 days", String(t.requests_30), t.requests_7 + " in the last 7 days"),
+    tile("Request time", Math.round(t.median_seconds) + " s", "median, writing to a finished report"),
+    tile("People", String(t.people), t.active_7 + " active this week · " + t.active_30 + " this month"),
+    tile("Failed requests", t.requests_30 ? Math.round(100 * t.failed_30 / t.requests_30) + "%" : "–", t.failed_30 + " in 30 days"),
+    tile("Most at once", String(t.peak_14), "requests running together, last 14 days"),
+    tile("Right now", String(live.running || 0), (live.desks || 0) + " projects with a desk · " + (live.people_online || 0) + " people online"),
+  );
+  const box = $("charts"); box.replaceChildren();
+  const labels = s.days.map(day => day.slice(5));
+  chart(box, { title: "Spending per day", sub: "Daily cost, with 7- and 30-day rolling averages (last 90 days)", labels, wide: true, fmt: dollars,
+    bars: [{ name: "Daily cost", values: s.cost, color: "var(--s1)" }],
+    lines: [{ name: "7-day average", values: rolling(s.cost, 7), color: "var(--s2)" }, { name: "30-day average", values: rolling(s.cost, 30), color: "var(--s3)" }] });
+  chart(box, { title: "Requests per day", labels, bars: [{ name: "Requests", values: s.requests, color: "var(--s1)" }], tickEvery: 14, whole: true });
+  chart(box, { title: "Active people per day", sub: "People who made at least one request", labels, bars: [{ name: "People", values: s.active, color: "var(--s1)" }], tickEvery: 14, whole: true });
+  const hours = d.concurrency.peak.map((_, i) => { const at = new Date((d.concurrency.first_hour + i * 3600) * 1000); return at.toISOString().slice(5, 13).replace("T", " ") + "h"; });
+  chart(box, { title: "Requests running at once", sub: "Most at any moment in each hour, last 14 days (UTC)", labels: hours, wide: true,
+    bars: [{ name: "Running", values: d.concurrency.peak, color: "var(--s1)" }], tickEvery: 24, height: 140, whole: true });
+  chart(box, { title: "Tokens per day, by kind", sub: "Recorded from now on: where the cost goes (cache reads are cheap, output dearest)", labels, wide: true, tickEvery: 14,
+    bars: [{ name: "Fresh input", values: s.input, color: "var(--s1)" }, { name: "Cache writes", values: s.cache_write, color: "var(--s2)" },
+           { name: "Cache reads", values: s.cache_read, color: "var(--s3)" }, { name: "Output", values: s.output, color: "#c98500" }] });
+  heat(box, d.week);
+  barList(box, "Tools the agents use", "Calls, all time", Object.entries(d.tools).slice(0, 12));
+  barList(box, "Cost by model", "From now on, including the coder", Object.entries(d.models).map(([m, v]) => [m, v.cost]), dollars);
+  $("projectRows").replaceChildren(...d.projects.filter(p => p.cost > 0).map(p => {
+    const tr = el("tr");
+    tr.append(el("td", "", p.name), el("td", "", p.person), el("td", "num", p.requests || "–"), el("td", "num", dollars(p.cost)),
+              el("td", "num", p.requests ? dollars(p.cost / p.requests) : "–"), el("td", "", when(p.updated)));
+    return tr;
+  }));
+  $("spendRows").replaceChildren(...d.people.map(p => {
+    const tr = el("tr");
+    tr.append(el("td", "", p.email), el("td", "num", p.requests), el("td", "num", dollars(p.cost_30)), el("td", "num", dollars(p.cost)),
+              el("td", "num", p.requests ? dollars(p.cost / p.requests) : "–"), el("td", "", when(p.last)));
+    return tr;
+  }));
+}
+loadStats();
+setInterval(() => { if (!$("dash").hidden) loadStats(); }, 60000);
+
 $("invite").onsubmit = async ev => {
   ev.preventDefault();
   try { await post("/api/admin/invite", { email: $("email").value.trim() }); notice("Invited " + $("email").value.trim(), true); $("email").value = ""; load(); }

@@ -11,6 +11,7 @@ is no pool, and the one person ("local") is shown with what can be known without
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import threading
@@ -139,3 +140,142 @@ def people(data: Path, pool: Pool | None, account) -> list[dict]:
             entry["email"] = entry["email"] or user["email"]
             entry.update(enabled=user["enabled"], status=user["status"], invited=user["invited"])
     return sorted(listed.values(), key=lambda p: p.get("last") or p.get("invited") or 0, reverse=True)
+
+
+# -- the dashboard ---------------------------------------------------------------------------
+# Everything is worked out from what is already kept: each person's log.jsonl (every request,
+# with when it ended, how long it took, what it cost and, from now on, its tokens by kind and by
+# model), person.json and their projects' project.json. Days are UTC.
+
+DAY = 86400
+
+
+def _requests(home: Path) -> list[dict]:
+    out = []
+    try:
+        lines = (home / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if "request" not in entry or "cost" not in entry:
+            continue
+        try:
+            end = calendar.timegm(time.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ"))
+        except (KeyError, ValueError):
+            continue
+        out.append({**entry, "end": end, "start": end - float(entry.get("seconds") or 0)})
+    return out
+
+
+def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
+    """The admin dashboard's figures, for everyone with a folder under ``data``."""
+    now = now or time.time()
+    today = int(now // DAY)
+    first_day = today - days + 1
+    people, requests, projects = [], [], []
+    if data.is_dir():
+        for home in sorted(data.iterdir()):
+            if not (home.is_dir() and PERSON_ID.fullmatch(home.name)):
+                continue
+            record = person(home)
+            mine = _requests(home)
+            for r in mine:
+                r["person"] = home.name
+            requests += mine
+            people.append({"id": home.name, "email": record.get("email") or home.name, "first": record.get("first"),
+                           "last": record.get("last"), "requests": len(mine), "cost": round(sum(r["cost"] for r in mine), 4),
+                           "cost_30": round(sum(r["cost"] for r in mine if r["end"] > now - 30 * DAY), 4)})
+            asked = {}
+            for r in mine:
+                if r.get("project"):
+                    asked.setdefault(r["project"], []).append(r)
+            for meta_file in sorted((home / "projects").glob("*/project.json")):
+                meta = _read(meta_file, {})
+                done = asked.get(meta_file.parent.name, [])
+                projects.append({"id": meta_file.parent.name, "person": record.get("email") or home.name,
+                                 "name": meta.get("name", "?"), "cost": round(float(meta.get("cost") or 0), 4),
+                                 "requests": len(done) or None, "updated": meta.get("updated"),
+                                 "turns": sum(int(r.get("turns") or 0) for r in done) or None})
+
+    # Day by day: cost, requests, people who asked for something, agent time, failures, tokens by kind.
+    series = {key: [0.0] * days for key in ("cost", "requests", "seconds", "failed", "input", "cache_read",
+                                            "cache_write", "output")}
+    active = [set() for _ in range(days)]
+    for r in requests:
+        d = int(r["end"] // DAY) - first_day
+        if 0 <= d < days:
+            series["cost"][d] += r["cost"]
+            series["requests"][d] += 1
+            series["seconds"][d] += float(r.get("seconds") or 0)
+            series["failed"][d] += bool(r.get("failed"))
+            for kind, count in (r.get("tokens") or {}).items():
+                if kind in series:
+                    series[kind][d] += count
+            active[d].add(r["person"])
+    series = {key: [round(v, 4) for v in values] for key, values in series.items()}
+    series["active"] = [len(a) for a in active]
+    series["days"] = [time.strftime("%Y-%m-%d", time.gmtime((first_day + i) * DAY)) for i in range(days)]
+
+    # Concurrency: the most requests running at once in each hour of the last 14 days.
+    hours = 14 * 24
+    first_hour = int(now // 3600) - hours + 1
+    edges = sorted([(r["start"], 1) for r in requests] + [(r["end"], -1) for r in requests])
+    peak, running, i = [0] * hours, 0, 0
+    for h in range(hours):
+        top = (first_hour + h + 1) * 3600
+        best = running
+        while i < len(edges) and edges[i][0] < top:
+            running += edges[i][1]
+            best = max(best, running)
+            i += 1
+        if (first_hour + h) * 3600 > now:
+            break
+        peak[h] = max(best, 0)
+
+    # When people work: requests by weekday (Monday first) and hour, all time.
+    week = [[0] * 24 for _ in range(7)]
+    for r in requests:
+        t = time.gmtime(r["start"])
+        week[t.tm_wday][t.tm_hour] += 1
+
+    def window(span: int) -> list[dict]:
+        return [r for r in requests if r["end"] > now - span * DAY]
+
+    costs = sorted(r["cost"] for r in requests)
+    pick = lambda q: round(costs[min(len(costs) - 1, int(q * len(costs)))], 4) if costs else 0
+    tools: dict[str, int] = {}
+    models: dict[str, dict] = {}
+    for r in requests:
+        for name in r.get("tools") or []:
+            tools[name] = tools.get(name, 0) + 1
+        for model, spent in (r.get("models") or {}).items():
+            m = models.setdefault(model, {"cost": 0.0, "requests": 0})
+            m["cost"] = round(m["cost"] + float(spent.get("cost") or 0), 4)
+            m["requests"] += 1
+    seen = [p for p in people if p.get("last")]
+    return {
+        "now": now,
+        "totals": {
+            "cost": round(sum(costs), 4), "requests": len(requests),
+            "cost_7": round(sum(r["cost"] for r in window(7)), 4), "cost_30": round(sum(r["cost"] for r in window(30)), 4),
+            "requests_7": len(window(7)), "requests_30": len(window(30)),
+            "failed_30": sum(bool(r.get("failed")) for r in window(30)),
+            "median_cost": pick(0.5), "p90_cost": pick(0.9), "max_cost": pick(1.0),
+            "median_seconds": sorted(float(r.get("seconds") or 0) for r in requests)[len(requests) // 2] if requests else 0,
+            "people": len(people), "active_7": len({r["person"] for r in window(7)}),
+            "active_30": len({r["person"] for r in window(30)}),
+            "new_30": sum(1 for p in seen if (p.get("first") or 0) > now - 30 * DAY),
+            "peak_14": max(peak) if peak else 0,
+        },
+        "series": series,
+        "concurrency": {"first_hour": first_hour * 3600, "peak": peak},
+        "week": week,
+        "projects": sorted(projects, key=lambda p: -p["cost"]),
+        "people": sorted(people, key=lambda p: -p["cost"]),
+        "tools": dict(sorted(tools.items(), key=lambda kv: -kv[1])),
+        "models": models,
+    }

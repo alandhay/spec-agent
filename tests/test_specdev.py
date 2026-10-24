@@ -758,3 +758,29 @@ def test_debugger_script_and_report():
     assert debugger.report(hex(m + 1) + "\n0x800a\n1\n0x0", layout, LABELS).endswith("Not hit: #2, #3.")
     with pytest.raises(debugger.DebugError):
         debugger.script([], LABELS)
+
+
+def test_dashboard_figures(tmp_path):
+    now = 1_800_000_000.0                                        # a fixed moment, so days and hours are known
+    def stamp(seconds_ago):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - seconds_ago))
+    for person, entries in {ALICE: [(3600, 100, 0.50, "p1"), (3650, 200, 1.50, "p1"), (10 * 86400, 60, 0.25, "p2")],
+                            BOB: [(40 * 86400, 30, 2.00, "q1")]}.items():
+        home = tmp_path / person
+        (home / "projects" / "p1").mkdir(parents=True)
+        (home / "projects" / "p1" / "project.json").write_text(json.dumps({"name": "Snake", "cost": 2.0, "updated": now}))
+        with open(home / "log.jsonl", "w") as log:
+            log.write(json.dumps({"at": stamp(0), "top_up": 5}) + "\n")          # not a request
+            for ago, seconds, cost, project in entries:
+                log.write(json.dumps({"at": stamp(ago), "request": "x", "seconds": seconds, "cost": cost,
+                                      "project": project, "tools": ["run_program"],
+                                      "tokens": {"output": 10}}) + "\n")
+    d = admin.stats(tmp_path, now=now)
+    t = d["totals"]
+    assert (t["requests"], t["cost"], t["cost_7"], t["cost_30"]) == (4, 4.25, 2.0, 2.25)
+    assert (t["people"], t["active_7"], t["active_30"]) == (2, 1, 1)
+    assert t["peak_14"] == 2                                     # Alice's two requests overlapped
+    assert d["series"]["cost"][-1] == 2.0 and d["series"]["active"][-1] == 1 and d["series"]["output"][-1] == 20
+    assert d["tools"] == {"run_program": 4}
+    alice_snake = next(p for p in d["projects"] if p["person"] == ALICE)
+    assert alice_snake["requests"] == 2 and alice_snake["cost"] == 2.0

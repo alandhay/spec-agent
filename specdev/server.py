@@ -839,6 +839,10 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path == "/api/admin/people":
                     return self._json(200, {"people": admin.people(DATA, POOL_ADMIN, budget_of if POOL else lambda h: None),
                                             "you": ws.home.name, "hosted": bool(POOL), "grants": [5, 10, 20, 50]})
+                if url.path == "/api/admin/stats":
+                    live = {"running": running_requests(), "people_online": sum(1 for w in list(WORKSPACES.values()) if w.watching),
+                            "desks": sum(len(w.desks) for w in list(WORKSPACES.values())), "machine": ws.stats()}
+                    return self._json(200, {**admin.stats(DATA), "live": live})
                 if url.path == "/api/admin/log":
                     home = DATA / query.get("id", "")
                     if admin.PERSON_ID.fullmatch(home.name) and home.is_dir():
