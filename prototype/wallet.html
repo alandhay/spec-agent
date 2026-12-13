@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecDev · Wallet (Cycles prototype)</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px; display: grid; gap: 18px; grid-template-columns: 1fr 1fr; }
+  .full { grid-column: 1 / -1; }
+  .balance { display: grid; grid-template-columns: auto 1fr; gap: 28px; align-items: center; }
+  .balance .n { font: 700 46px var(--grotesk); line-height: 1; }
+  .balance .n .cyc::before { width: 18px; height: 18px; }
+  .balance .means { display: grid; gap: 4px; font-size: 13px; color: var(--dim); }
+  .balance .means b { color: var(--text); }
+  .grants { display: grid; gap: 10px; }
+  .grant { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; }
+  .grant .ord { width: 22px; height: 22px; border-radius: 50%; background: var(--chip); display: grid; place-items: center; font: 600 11px var(--mono); color: var(--muted); }
+  .grant .g { display: grid; gap: 4px; }
+  .grant .g .top { display: flex; justify-content: space-between; font-size: 13px; }
+  .grant .gb { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; }
+  .grant .gb i { display: block; height: 100%; border-radius: 3px; }
+  .grant .exp { font-size: 11.5px; color: var(--faint); text-align: right; min-width: 110px; }
+  /* cassettes */
+  .packs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .tape { border-radius: 10px; padding: 12px; background: #2a2c33; border: 1px solid var(--box); display: grid; gap: 8px; position: relative; cursor: pointer; }
+  .tape:hover { border-color: var(--muted); }
+  .tape.best { border-color: var(--accent); }
+  .tape .label { background: #e9e4d0; color: #1a1a1a; border-radius: 5px; padding: 6px 8px; display: grid; gap: 2px; }
+  .tape .label .stripe { height: 5px; border-radius: 2px; background: linear-gradient(90deg, var(--zx-red) 0 25%, var(--zx-yellow) 25% 50%, var(--zx-green) 50% 75%, var(--zx-cyan) 75%); }
+  .tape .label b { font: 700 20px var(--grotesk); }
+  .tape .label span { font: 600 13px var(--mono); }
+  .tape .window { height: 28px; background: #121316; border-radius: 14px; margin: 0 14px; display: flex; justify-content: space-between; align-items: center; padding: 0 6px; }
+  .tape .window i { width: 18px; height: 18px; border-radius: 50%; border: 3px dashed #4a4d55; }
+  .tape .price { display: flex; justify-content: space-between; align-items: baseline; }
+  .tape .price b { font: 700 18px var(--grotesk); }
+  .tape .bonus { position: absolute; top: -9px; right: 10px; }
+  .tape .per { font-size: 11px; color: var(--muted); }
+  .ach { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .badge { border: 1px solid var(--line-2); border-radius: 9px; padding: 10px; display: grid; gap: 3px; font-size: 12px; }
+  .badge b { font-size: 13px; } .badge.no { opacity: .55; }
+  .ledger td:last-child { text-align: right; font-family: var(--mono); }
+  .plus { color: var(--good); }
+  .capRow { display: flex; gap: 14px; align-items: center; font-size: 13px; }
+  .capRow input[type=range] { flex: 1; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card full balance">
+    <div class="n"><span class="cyc" id="bal"></span></div>
+    <div class="means">
+      <span>That's about <b id="reqs"></b> requests like your usual ones (<span class="num">~95</span> cycles), or <b>3–4 new features</b>, or <b>one new game</b>.</span>
+      <span>Free cycles are spent first, so nothing goes to waste. Cycles you buy <b>never expire</b>.</span>
+      <span class="faint">1 cycle = 1¢ at the C30 price. You've spent <span class="num">6,302</span> cycles across 12 programs.</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>What you have, in the order it's spent</h2>
+    <p class="lede">Soonest to expire goes first.</p>
+    <div class="grants" id="grants"></div>
+  </div>
+
+  <div class="card">
+    <h2>Per-request limit</h2>
+    <p class="lede">The agent stops and asks you before a single request goes past this.</p>
+    <div class="capRow"><input type="range" min="100" max="1500" step="50" value="500" id="cap"><b class="cyc" id="capv">500</b></div>
+    <p class="faint" style="font-size:12px;margin:10px 0 0">In your history, 3 of 41 requests went past 500. A new game usually takes 300–1,200.</p>
+    <h2 style="margin-top:18px">Daily refill</h2>
+    <p class="lede" style="margin-bottom:6px">Every day at midnight you're topped back up to 30 free cycles, enough for a small change or two. They don't build up.</p>
+    <div class="faint" style="font-size:12px">Today: 12 of 30 used · next refill in 9 h 48 m</div>
+  </div>
+
+  <div class="card full">
+    <h2>Buy cycles</h2>
+    <p class="lede">Prices include VAT. No subscription, and you're never charged without clicking. Bought cycles never expire.</p>
+    <div class="packs" id="packs"></div>
+  </div>
+
+  <div class="card full">
+    <h2>Rewards</h2>
+    <p class="lede">For what you make, never for what you spend. Reward cycles expire after 30 days.</p>
+    <div class="ach" id="ach"></div>
+  </div>
+
+  <div class="card full">
+    <h2>History</h2>
+    <table class="ledger" id="ledger"></table>
+  </div>
+</div>
+<script src="assets/data.js"></script>
+<script>
+protoBar("wallet.html");
+document.getElementById("bal").textContent = fmt(WALLET.balance);
+document.getElementById("reqs").textContent = Math.floor(WALLET.balance / WALLET.medianRequest);
+document.getElementById("grants").innerHTML = WALLET.grants.map((g, i) => `<div class="grant"><span class="ord">${i + 1}</span>
+  <div class="g"><div class="top"><span>${g.source} ${g.kind === "free" ? `<span class="tag">free</span>` : ""}</span><span class="cyc plain num">${fmt(g.left)} <span class="faint">/ ${fmt(g.cycles)}</span></span></div>
+  <div class="gb"><i style="width:${g.left / g.cycles * 100}%;background:${g.kind === "free" ? "var(--s3)" : "var(--s1)"}"></i></div></div>
+  <span class="exp">${g.expires === "Never" ? "never expires" : "expires " + g.expires.toLowerCase()}</span></div>`).join("");
+const cap = document.getElementById("cap"); cap.oninput = () => document.getElementById("capv").textContent = fmt(+cap.value);
+document.getElementById("packs").innerHTML = PACKS.map((p, i) => `<div class="tape ${i === 2 ? "best" : ""}">
+  ${p.bonus ? `<span class="bonus tag ${i === 2 ? "warn" : "good"}">+${p.bonus}% ${i === 2 ? "· most popular" : ""}</span>` : ""}
+  <div class="label"><div class="stripe"></div><b>${p.name}</b><span>${fmt(p.cycles)} cycles</span></div>
+  <div class="window"><i></i><i></i></div>
+  <div class="price"><b>$${p.price}</b><span class="per">${(p.price / p.cycles * 100).toFixed(2)}¢ a cycle</span></div>
+  <div class="per">≈ ${Math.round(p.cycles / 95)} usual requests · ${p.cycles >= 4000 ? "four or five games" : p.cycles >= 2000 ? "two games" : p.cycles >= 1000 ? "a game and some changes" : "a small program or many changes"}</div>
+</div>`).join("");
+document.getElementById("ach").innerHTML = WALLET.achievements.map(a => `<div class="badge ${a.got ? "" : "no"}"><b>${a.got ? "★" : "☆"} ${a.name}</b><span class="muted">${a.desc}</span><span class="cyc" style="font-size:11.5px">+${a.reward}${a.progress ? `<span class="faint" style="font-family:var(--sans)">&nbsp;· ${a.progress}</span>` : ""}</span></div>`).join("");
+document.getElementById("ledger").innerHTML = `<tr><th>When</th><th>What</th><th class="r">Cycles</th></tr>` +
+  WALLET.ledger.map(l => `<tr><td class="faint">${l.at}</td><td>${l.what}${l.note ? ` <span class="tag work">${l.note}</span>` : ""}</td><td class="${l.cycles > 0 ? "plus" : ""}">${l.cycles > 0 ? "+" : "−"}${fmt(Math.abs(l.cycles))}</td></tr>`).join("");
+</script>
+</body>
+</html>

@@ -59,9 +59,16 @@ def ensure_player(folder: Path) -> Path:
     return folder
 
 
-def page(share_id: str, title: str, source_name: str | None) -> str:
-    """The page that plays play/<id>.tap."""
+def page(share_id: str, title: str, source_name: str | None, story: dict | None = None) -> str:
+    """The page that plays play/<id>.tap. ``story``: how it was built ({"steps", "cycles", "size"}), if known."""
     name = html.escape(title)
+    built = ""
+    if story and story.get("cycles"):
+        steps = int(story.get("steps") or 0)
+        built = (f'<p class="built"><b>{html.escape(str(story.get("size") or ""))}</b> · built'
+                 + (f' in {steps} step{"s" if steps != 1 else ""}' if steps else "")
+                 + f' with {int(story["cycles"]):,} cycles. A change of your own to a program like this usually '
+                   'takes 30–200 cycles.</p>')
     source = (f' · <a href="{share_id}.{source_name.rsplit(".", 1)[-1]}" download="{html.escape(source_name)}">'
               f'{html.escape(source_name)}</a>' if source_name else "")
     options = json.dumps({"machine": 128, "openUrl": f"{share_id}.tap", "autoLoadTapes": True, "sandbox": True, "zoom": 2})
@@ -81,6 +88,8 @@ def page(share_id: str, title: str, source_name: str | None) -> str:
   #spectrum {{ display: flex; justify-content: center; }}
   #spectrum > * {{ max-width: 100%; }}
   footer {{ color: #6b717c; font-size: 12px; margin-top: 18px; }}
+  .built {{ color: #c6c9d0; font-size: 13px; border-left: 3px solid #ffd400; padding: 2px 0 2px 10px; }}
+  .built b {{ color: #ffd400; font-weight: 600; }}
 </style>
 </head>
 <body>
@@ -88,6 +97,7 @@ def page(share_id: str, title: str, source_name: str | None) -> str:
   <h1>{name}</h1>
   <p>A ZX Spectrum program. Click the screen to start; it loads by itself. Your keyboard is the Spectrum's.<br>
      Download: <a href="{share_id}.tap" download="{html.escape(_file_title(title))}.tap">tape for any Spectrum emulator</a>{source}</p>
+  {built}
   <div id="spectrum"></div>
   <footer>Made with SpecDev. Emulator: <a href="https://github.com/gasman/jsspeccy3">JSSpeccy 3</a> by Matt Westcott
     (<a href="../player/COPYING">GPL-3</a>).</footer>
@@ -115,11 +125,11 @@ class Shares:
             self._s3 = boto3.client("s3")
         return self._s3
 
-    def publish(self, share_id: str | None, title: str, tape: bytes, source: Path | None) -> str:
+    def publish(self, share_id: str | None, title: str, tape: bytes, source: Path | None, story: dict | None = None) -> str:
         """Put a program up (again, under the same id if it has one); return the id."""
         share_id = share_id or secrets.token_urlsafe(12)
         files = {f"{share_id}.tap": tape,
-                 f"{share_id}.html": page(share_id, title, source.name if source else None).encode("utf-8")}
+                 f"{share_id}.html": page(share_id, title, source.name if source else None, story).encode("utf-8")}
         if source:
             files[f"{share_id}{source.suffix.lower()}"] = source.read_bytes()
         self.folder.mkdir(parents=True, exist_ok=True)

@@ -86,6 +86,20 @@
     <p class="say" id="dashSay">Loading the figures&hellip;</p>
     <div class="tiles" id="tiles"></div>
     <div class="charts" id="charts"></div>
+    <h2 class="part">Cycles: price against cost</h2>
+    <p class="say" id="cyclesSay"></p>
+    <div class="tiles" id="cycleTiles"></div>
+    <div class="table small"><table><thead><tr><th>Class</th><th>Models</th><th>Requests</th><th>Charged</th><th>Cost</th>
+      <th>Markup</th><th>Cycles per million: input / output / cache read / cache write</th></tr></thead>
+      <tbody id="classRows"></tbody></table></div>
+    <p class="say" style="margin-top:12px">If a model's price changes, or traffic moves to another class: what the last 30 days would have cost, at today's rate card.
+      Change the vendor's price by <input id="simChange" type="number" value="30" step="5" style="width:5em"> %
+      for <select id="simClass"></select>, and move <input id="simMove" type="number" value="0" min="0" max="100" step="10" style="width:5em"> %
+      of its traffic to <select id="simTo"></select>.</p>
+    <p class="say" id="simSay"></p>
+    <div class="table small" style="margin-top:12px"><table><thead><tr><th>Pack</th><th>Cycles</th><th>Price</th><th>Card fee</th>
+      <th>Cost of its cycles</th><th>Margin</th><th>Sold, 30 days</th></tr></thead>
+      <tbody id="packRows"></tbody></table></div>
     <h2 class="part">Where the cost goes, by model</h2>
     <p class="say">Recorded for every request since token logging began. Models are grouped by family (every version of Sonnet together); the ids are listed under each.</p>
     <div class="table small"><table><thead><tr><th>Model</th><th>Requests</th><th>Cost</th><th>Share</th><th>Cost a day, 7 / 30 days</th>
@@ -112,7 +126,7 @@
   <div class="table" id="tableBox" hidden>
     <table>
       <thead><tr><th>Person</th><th>Status</th><th>Last seen</th><th>Projects</th><th>Requests</th>
-        <th>Spent</th><th>Left</th><th></th></tr></thead>
+        <th>Cycles left</th><th>Bought / free</th><th></th></tr></thead>
       <tbody id="people"></tbody>
     </table>
   </div>
@@ -153,11 +167,11 @@ function row(p) {
   const actions = el("div", "actions");
   if (hosted) {
     const pick = el("select");
-    for (const g of grants) pick.append(new Option("+ $" + g, g));
-    const give = el("button", "", "Add credit");
+    for (const g of grants) pick.append(new Option("+ " + g.toLocaleString() + " cycles", g));
+    const give = el("button", "", "Grant");
     give.onclick = async () => {
       give.disabled = true;
-      try { await post("/api/admin/grant", { id: p.id, amount: Number(pick.value) }); notice("Added $" + pick.value + " for " + (p.email || p.id), true); load(); }
+      try { await post("/api/admin/grant", { id: p.id, amount: Number(pick.value) }); notice("Granted " + Number(pick.value).toLocaleString() + " cycles to " + (p.email || p.id), true); load(); }
       catch (err) { notice(err.message); give.disabled = false; }
     };
     actions.append(pick, give);
@@ -174,7 +188,8 @@ function row(p) {
   const logBtn = el("button", "", "Requests");
   actions.append(logBtn);
   const cells = [who, state, el("td", "", when(p.last)), el("td", "num", p.projects), el("td", "num", p.requests),
-                 el("td", "num", a ? money(a.spent) : "—"), el("td", "num", a ? money(a.remaining) + " of " + money(a.granted) : "—")];
+                 el("td", "num", a ? a.balance.toLocaleString() : "—"),
+                 el("td", "num", a ? a.bought.toLocaleString() + " / " + a.free.toLocaleString() : "—")];
   const last = el("td"); last.append(actions);
   tr.append(...cells, last);
   const logRow = el("tr", "log"); logRow.hidden = true;
@@ -184,8 +199,9 @@ function row(p) {
     try {
       const { log } = await (await fetch("/api/admin/log?id=" + encodeURIComponent(p.id))).json();
       const lines = log.map(e => e.request !== undefined
-        ? `${e.at}  $${(e.cost || 0).toFixed(3)}  ${e.seconds}s  ${e.failed ? "FAILED  " : ""}${e.request}`
-        : `${e.at}  ${e.grant !== undefined ? "granted $" + e.grant + (e.by ? " by " + e.by : "") : "topped up $" + e.top_up}`);
+        ? `${e.at}  $${(e.cost || 0).toFixed(3)}${e.cycles !== undefined ? "  " + e.cycles + " cycles" : ""}  ${e.seconds}s  ${e.paused ? "PAUSED  " : ""}${e.failed ? "FAILED  " : ""}${e.request}`
+        : `${e.at}  ${e.grant !== undefined ? "granted " + e.grant + (e.by ? " by " + e.by : "")
+                     : "bought " + (e.pack ? e.pack + " (" + e.cycles + " cycles) for " : "") + "$" + e.top_up}`);
       logCell.replaceChildren(el("pre", "", lines.length ? lines.join("\n") : "Nothing yet."));
       logRow.hidden = false;
     } catch (err) { notice(err.message); }
@@ -342,6 +358,71 @@ function barList(box, title, sub, entries, fmt = num) {
   card.append(list); box.append(card);
 }
 
+// Cycles (credits.py): what people were charged against what it cost us, by class of model; what is owed in
+// bought cycles not yet spent; what was given away; and what each pack leaves after the card fee and its cost.
+function cyclesPart(p) {
+  if (!p) return;
+  const t = p.totals, c = p.card, k = n => (n || 0).toLocaleString();
+  $("cyclesSay").textContent = `Rate card ${c.version}: a cycle is $${c.cycle_usd} at list price, set at ${c.markup}× the vendor's price ` +
+    `(floor ${c.floor}×). Figures for the last ${p.days} days, from requests charged in cycles.` +
+    (c.problems.length ? "  PROBLEM: " + c.problems.join("; ") : "");
+  $("cycleTiles").replaceChildren(
+    tile("Markup realised", t.markup ? t.markup.toFixed(2) + "×" : "–", dollars(t.revenue) + " charged for " + dollars(t.cost) + " of cost"),
+    tile("Cycles charged", k(t.charged), t.requests + " requests · median " + k(t.median) + " · 90% under " + k(t.p90)),
+    tile("Owed (deferred revenue)", dollars(p.owed.usd), k(p.owed.bought) + " bought cycles unspent, " + p.owed.people + " people"),
+    tile("Given away", k(Object.entries(p.given).filter(([key]) => key !== "cost").reduce((a, [, v]) => a + v, 0)) + " cycles",
+         "about " + dollars(p.given.cost) + " of cost if all spent · " + k(p.owed.free) + " free cycles unspent"),
+    tile("Not charged", dollars(t.uncharged_cost), "cost of failed requests refunded · " + k(p.refunded) + " cycles refunded"),
+    tile("Packs sold", dollars(p.bought.revenue), k(p.bought.cycles) + " cycles"),
+  );
+  $("classRows").replaceChildren(...Object.entries(p.classes).map(([key, x]) => {
+    const tr = el("tr"), r = (c.classes[key] || {}).cycles || {};
+    const mk = el("td", "num", x.markup ? x.markup.toFixed(2) + "×" : "–");
+    if (x.markup && x.markup < c.floor) mk.style.color = "var(--bad, #ff5a52)";
+    tr.append(el("td", "", x.label), el("td", "", ((c.classes[key] || {}).match || []).join(", ")), el("td", "num", x.requests),
+              el("td", "num", k(x.cycles)), el("td", "num", dollars(x.cost)), mk,
+              el("td", "num", [r.input, r.output, r.cache_read, r.cache_write].map(k).join(" / ")));
+    return tr;
+  }));
+  simulate(p);
+  $("packRows").replaceChildren(...p.packs.map(x => {
+    const tr = el("tr");
+    tr.append(el("td", "", x.label), el("td", "num", k(x.cycles)), el("td", "num", dollars(x.price)), el("td", "num", dollars(x.fee)),
+              el("td", "num", dollars(x.cost)), el("td", "num", dollars(x.margin) + " (" + Math.round(100 * x.margin_share) + "%)"),
+              el("td", "num", x.sold));
+    return tr;
+  }));
+}
+
+// The model-change simulator. Each class's last 30 days: cycles charged and vendor cost. A price change scales that
+// class's cost; moving traffic to another class keeps the tokens and prices them at the other class's rates (its
+// cycles and its vendor prices both scale by the ratio of the two classes' output rates, a rough guide).
+function simulate(p) {
+  const keys = Object.keys(p.classes), c = p.card;
+  for (const id of ["simClass", "simTo"]) {
+    const box = $(id);
+    if (!box.childElementCount) for (const k of keys) box.append(new Option(p.classes[k].label, k));
+    box.onchange = () => simulate(p);
+  }
+  if (!$("simTo").dataset.set && keys.length > 1) { $("simTo").value = keys.find(k => k !== $("simClass").value); $("simTo").dataset.set = 1; }
+  $("simChange").oninput = $("simMove").oninput = () => simulate(p);
+  const from = $("simClass").value, to = $("simTo").value;
+  const change = Number($("simChange").value) / 100, move = Math.min(1, Math.max(0, Number($("simMove").value) / 100));
+  const out = k => c.classes[k] ? c.classes[k].cycles.output : 1, vout = k => c.classes[k] ? c.classes[k].vendor.output : 1;
+  let cycles = 0, cost = 0;
+  for (const k of keys) {
+    const x = p.classes[k];
+    if (k !== from) { cycles += x.cycles; cost += x.cost; continue; }
+    const stay = 1 - move;
+    cycles += x.cycles * stay; cost += x.cost * stay * (1 + change);
+    if (move && to !== from) { cycles += x.cycles * move * out(to) / out(from); cost += x.cost * move * vout(to) / vout(from); }
+  }
+  const was = p.totals.markup, now = cost ? cycles * c.cycle_usd / cost : null;
+  $("simSay").textContent = !cost ? "No priced requests in the last 30 days to work from." :
+    `Charged ${dollars(cycles * c.cycle_usd)} for ${dollars(cost)} of cost: a markup of ${now.toFixed(2)}× (now ${was ? was.toFixed(2) + "×" : "–"}).` +
+    (now < c.floor ? `  Below the ${c.floor}× floor: publish a new rate card for ${p.classes[from].label}.` : "");
+}
+
 async function loadStats() {
   let r;
   try { r = await fetch("/api/admin/stats"); } catch (err) { $("dashSay").textContent = "Could not reach the workbench."; return; }
@@ -365,6 +446,7 @@ async function loadStats() {
     tile("Agents working, 7 days", hrs(t.agent_7), hrs(t.agent) + " in all"),
     tile("Model calls, 30 days", String(t.calls_30), t.calls_30 ? Math.round(100 * t.calls_coder_30 / t.calls_30) + "% by the coder" : "counted from now on"),
   );
+  cyclesPart(d.pricing);
   const box = $("charts"); box.replaceChildren();
   const labels = s.days.map(day => day.slice(5));
   chart(box, { title: "Spending per day", sub: "Daily cost, with 7- and 30-day rolling averages (last 90 days)", labels, wide: true, fmt: dollars,

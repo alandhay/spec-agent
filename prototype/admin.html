@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecDev · Cycles management (prototype)</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; display: grid; gap: 16px; }
+  .head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .head .spacer { flex: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 5px 12px; }
+  .seg button.on { background: var(--raised); color: var(--accent); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 14px; color: var(--muted); font-size: 13px; }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .alerts { display: grid; gap: 8px; }
+  .alert { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; border: 1px solid var(--line-2); background: var(--panel); border-radius: 9px; padding: 9px 12px; font-size: 13px; }
+  .alert.warn { border-color: #5a4512; background: #1c1709; }
+  .alert .ic { font-size: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; }
+  .kpi .k { font-size: 11.5px; color: var(--muted); }
+  .kpi .v { font: 700 24px var(--grotesk); font-variant-numeric: tabular-nums; }
+  .kpi .d { font-size: 11.5px; color: var(--faint); }
+  .grid2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+  .grid2e { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .rate td input.num { width: 64px; padding: 3px 6px; font-size: 12px; }
+  .rate td input.model { width: 150px; font-family: var(--mono); font-size: 11.5px; padding: 3px 6px; }
+  .rate td .rates { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .impact { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px; }
+  .impact div { background: var(--raised); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
+  .impact .k { font-size: 11.5px; color: var(--muted); }
+  .impact .v { font: 600 17px var(--mono); }
+  .impact .d { font-size: 11.5px; }
+  .up { color: var(--good); } .down { color: var(--bad-text); }
+  .sim { display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
+  .sim label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .sim input[type=range] { accent-color: var(--accent); }
+  .sim .out { display: grid; gap: 10px; }
+  .verdict { border-radius: 9px; padding: 12px 14px; font-size: 13px; border: 1px solid var(--line-2); }
+  .verdict.ok { border-color: #2a4a36; background: #0f1d15; } .verdict.warn { border-color: #5a4512; background: #1c1709; } .verdict.bad { border-color: #5a2320; background: #1f0f0e; }
+  .footnote { font-size: 11.5px; color: var(--faint); margin-top: 10px; }
+  .flag { font-size: 11px; }
+  section[data-tab] { display: grid; gap: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <span class="logo"><i></i><i></i><i></i><i></i></span><h1>Cycles · management</h1>
+    <span class="tag">rate card <span id="cardVer"></span></span>
+    <span class="spacer"></span>
+    <span class="muted" style="font-size:12px">Period</span>
+    <div class="seg" id="period"><button data-d="7">7 days</button><button data-d="30" class="on">30 days</button></div>
+  </div>
+  <div class="tabs" id="tabs">
+    <button data-t="overview" class="on">Overview</button><button data-t="pricing">Rate card &amp; models</button><button data-t="packs">Packs &amp; free cycles</button><button data-t="people">People</button>
+  </div>
+
+  <!-- OVERVIEW -->
+  <section data-tab="overview">
+    <div class="alerts" id="alerts"></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Cycles spent (at list price) and model cost, by day</h2>
+        <p class="lede">The gap between the lines is gross profit before card fees, free cycles and refunds. US dollars.</p>
+        <div id="revcost"></div>
+        <details class="tableview"><summary>Show as a table</summary><table id="revcostT"></table></details>
+      </div>
+      <div class="card">
+        <h2>Realised markup by model class</h2>
+        <p class="lede">Cycles charged ÷ what the vendor billed for them. Dashed: floor 2.2× and target 3.0×.</p>
+        <div id="markup"></div>
+        <p class="footnote">A class falls below target when its model gets dearer but its rates haven't changed. Fix it in <a href="#" data-goto="pricing">Rate card &amp; models</a>.</p>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Model cost by class, by day</h2>
+        <p class="lede">US dollars. Deep (claude-opus-5-5) was mapped in on 5 Dec, for picture conversions and hard debugging only.</p>
+        <div id="byclass"></div>
+        <div class="legend" id="byclassLeg"></div>
+        <details class="tableview"><summary>Show as a table</summary><table id="byclassT"></table></details>
+      </div>
+      <div class="card">
+        <h2>Requests by size</h2>
+        <p class="lede" id="histLede"></p>
+        <div id="hist"></div>
+      </div>
+    </div>
+    <div class="grid2e">
+      <div class="card">
+        <h2>Finished projects by size class</h2>
+        <p class="lede">What it costs to make something. This is the number to watch when a model changes, whatever the price per token.</p>
+        <table id="sizes"></table>
+      </div>
+      <div class="card">
+        <h2>Where the money went, last 30 days</h2>
+        <p class="lede">From cycles spent at list price down to gross profit.</p>
+        <table id="waterfall"></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section data-tab="pricing" hidden>
+    <div class="card">
+      <h2>Rate card <span class="faint" id="cardVer2"></span></h2>
+      <p class="lede">What one million tokens of each kind costs a customer, in cycles, for each class of model. Rates are frozen when the card is published, so a vendor's price change only moves your margin until you choose to revise them. <b>Vendor prices here are samples: enter the current price sheet.</b></p>
+      <table class="rate" id="rate"></table>
+      <div class="impact" id="impact"></div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:14px">
+        <button class="primary" id="publish">Publish as 2027-02…</button>
+        <span class="faint" style="font-size:12px" id="publishNote">Customers are told 30 days ahead; at most one change a quarter.</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Model change simulator</h2>
+      <p class="lede">Swap the model behind a class and see what happens to your margin, and to what a customer pays per project, before you switch.</p>
+      <div class="sim">
+        <div>
+          <label>Class<select id="simClass"><option value="standard">Standard</option><option value="quick">Quick</option><option value="deep">Deep</option></select></label>
+          <label>New model id<input id="simModel" value="claude-sonnet-5-5"></label>
+          <label>Its price per token, compared with the current model <b class="num" id="simPriceV"></b><input type="range" id="simPrice" min="-60" max="150" step="5" value="30"></label>
+          <label>Tokens it needs per request (fewer turns, less to read) <b class="num" id="simTokV"></b><input type="range" id="simTok" min="-50" max="50" step="5" value="-20"></label>
+        </div>
+        <div class="out" id="simOut"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PACKS -->
+  <section data-tab="packs" hidden>
+    <div class="card">
+      <h2>Packs, after card fees</h2>
+      <p class="lede">Card fee assumed 2.9% + $0.30. Margin uses this period's realised markup (<b class="num" id="packMk"></b>), assuming every cycle is spent. Edit the price, cycles and bonus.</p>
+      <table id="packs"></table>
+    </div>
+    <div class="grid2e">
+      <div class="card">
+        <h2>Free cycles</h2>
+        <p class="lede">What it costs to bring people in and keep them coming back. Model cost, US dollars.</p>
+        <table id="free"></table>
+      </div>
+      <div class="card">
+        <h2>Refunds</h2>
+        <p class="lede">Failures refunded in full. "Couldn't make it work" refunded at 50%, up to 3 a week per person.</p>
+        <table id="refunds"></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- PEOPLE -->
+  <section data-tab="people" hidden>
+    <div class="card">
+      <h2>People</h2>
+      <p class="lede">Unspent bought cycles are a liability: money taken for work not yet done. Free cycles aren't.</p>
+      <table id="people"></table>
+    </div>
+  </section>
+</div>
+
+<script src="assets/data.js"></script>
+<script src="assets/charts.js"></script>
+<script>
+protoBar("admin.html");
+document.getElementById("cardVer").textContent = RATES.version; document.getElementById("cardVer2").textContent = "· " + RATES.version + ", published " + RATES.published;
+const C = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
+const CLS = ["quick", "standard", "deep"];
+const sum = a => a.reduce((x, y) => x + y, 0);
+let period = 30;
+
+// tabs & period
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => tab(b.dataset.t));
+document.querySelectorAll("[data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); tab(a.dataset.goto); });
+function tab(t) { document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); document.querySelectorAll("section[data-tab]").forEach(s => s.hidden = s.dataset.tab !== t); }
+document.querySelectorAll("#period button").forEach(b => b.onclick = () => { period = +b.dataset.d; document.querySelectorAll("#period button").forEach(x => x.classList.toggle("on", x === b)); overview(); packs(); });
+
+function stats(days) {
+  const rev = sum(days.map(d => d.revT)), cost = sum(days.map(d => d.costT)), sales = sum(days.map(d => d.sales));
+  const free = sum(days.map(d => d.free)), refunds = sum(days.map(d => d.refunds)), fees = sales * 0.029 + days.reduce((a, d) => a + d.sales / 12 * 0.30, 0);
+  const byClass = Object.fromEntries(CLS.map(c => [c, { rev: sum(days.map(d => d.revenue[c])), cost: sum(days.map(d => d.cost[c])) }]));
+  return { rev, cost, sales, free, refunds, fees, byClass, mk: rev / cost, profit: rev - cost - free - refunds - fees };
+}
+const liability = sum(ADMIN.people.map(p => p.liability)) * CYCLE_USD;
+
+function overview() {
+  const days = ADMIN.days.slice(-period), prev = ADMIN.days.slice(-2 * period, -period), s = stats(days);
+  const ps = prev.length ? stats(prev) : null;
+  const ch = (a, b) => b ? `${a >= b ? "▲" : "▼"} ${Math.abs((a / b - 1) * 100).toFixed(0)}% on the ${period} days before` : "";
+  // alerts
+  const deep = s.byClass.deep.cost ? s.byClass.deep.rev / s.byClass.deep.cost : 0;
+  document.getElementById("alerts").innerHTML =
+    (deep && deep < RATES.markup * .9 ? `<div class="alert warn"><span class="ic tag warn">markup</span><span><b>Deep class at ${deep.toFixed(2)}×</b>, below the 3.0× target (floor 2.2×) since claude-opus-5-5 was mapped in on 5 Dec. It's ${(sum(days.map(d => d.cost.deep)) / s.cost * 100).toFixed(0)}% of model cost, so overall markup is still ${s.mk.toFixed(2)}×.</span><button data-goto="pricing">Review rates</button></div>` : "") +
+    `<div class="alert"><span class="ic tag">liability</span><span><b>${usd(liability, 0)}</b> of bought cycles not yet spent. This is held as deferred revenue; don't count breakage until it's evidently remote.</span><span></span></div>` +
+    `<div class="alert"><span class="ic tag">people</span><span>2 people flagged: one with many refunds, one who often hits the per-request cap.</span><button data-goto="people">See them</button></div>`;
+  document.querySelectorAll("#alerts [data-goto]").forEach(a => a.onclick = () => tab(a.dataset.goto));
+  // KPIs
+  const tile = (k, v, d, sp) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span><span class="d">${d}</span>${sp || ""}</div>`;
+  document.getElementById("kpis").innerHTML =
+    tile("Sales (packs)", usd(s.sales, 0), ps ? ch(s.sales, ps.sales) : "cash in", spark(days.map(d => d.sales))) +
+    tile("Cycles spent", fmt(s.rev / CYCLE_USD), usd(s.rev, 0) + " at list price", spark(days.map(d => d.revT))) +
+    tile("Model cost", usd(s.cost, 0), ps ? ch(s.cost, ps.cost) : "", spark(days.map(d => d.costT), "var(--s2)")) +
+    tile("Realised markup", s.mk.toFixed(2) + "×", `target ${RATES.markup.toFixed(1)}× · floor ${RATES.floor}×`) +
+    tile("Gross margin", (s.profit / s.rev * 100).toFixed(0) + "%", "after fees, free cycles, refunds") +
+    tile("Unspent bought", usd(liability, 0), fmt(liability / CYCLE_USD) + " cycles held");
+  // revenue vs cost
+  const labels = days.map(d => d.label);
+  lineChart(document.getElementById("revcost"), { labels, fmt: v => usd(v, 0), series: [
+    { name: "Cycles spent", color: C[0], values: days.map(d => d.revT) }, { name: "Model cost", color: C[1], values: days.map(d => d.costT) }] });
+  document.getElementById("revcostT").innerHTML = `<tr><th>Day</th><th class="r">Cycles spent ($)</th><th class="r">Model cost ($)</th><th class="r">Markup</th></tr>` +
+    days.map(d => `<tr><td>${d.label}</td><td class="r num">${d.revT.toFixed(2)}</td><td class="r num">${d.costT.toFixed(2)}</td><td class="r num">${(d.revT / d.costT).toFixed(2)}×</td></tr>`).join("");
+  // markup by class
+  barChart(document.getElementById("markup"), { fmt: v => v.toFixed(2) + "×", max: 4, W: 420, rowH: 30,
+    rows: CLS.filter(c => s.byClass[c].cost).map((c, i) => ({ label: RATES.classes[c].label, value: s.byClass[c].rev / s.byClass[c].cost, color: C[CLS.indexOf(c)], metric: "realised markup",
+      note: `${usd(s.byClass[c].cost, 0)} model cost · ${RATES.classes[c].model}` })),
+    refs: [{ value: RATES.floor, label: "floor 2.2×", color: "#ff7d76" }, { value: RATES.markup, label: "target 3.0×", color: "#8e9099" }] });
+  // cost by class
+  lineChart(document.getElementById("byclass"), { labels, fmt: v => usd(v, 0), endLabels: false, series: CLS.map((c, i) => ({ name: RATES.classes[c].label, color: C[i], values: days.map(d => d.cost[c]) })) });
+  document.getElementById("byclassLeg").innerHTML = CLS.map((c, i) => `<span><i class="key" style="background:${C[i]}"></i>${RATES.classes[c].label} · ${RATES.classes[c].model}</span>`).join("");
+  document.getElementById("byclassT").innerHTML = `<tr><th>Day</th>${CLS.map(c => `<th class="r">${RATES.classes[c].label}</th>`).join("")}</tr>` + days.map(d => `<tr><td>${d.label}</td>${CLS.map(c => `<td class="r num">${d.cost[c].toFixed(2)}</td>`).join("")}</tr>`).join("");
+}
+
+// request histogram (whole sample)
+(() => {
+  const req = ADMIN.requests.slice().sort((a, b) => a - b), q = p => req[Math.floor(p * (req.length - 1))];
+  const over = req.filter(v => v >= 500).length;
+  document.getElementById("histLede").innerHTML = `Cycles per request, last 30 days (${fmt(req.length)} requests). Median <b class="num">${q(.5)}</b>, 90th percentile <b class="num">${q(.9)}</b>. <b class="num">${over}</b> (${(over / req.length * 100).toFixed(0)}%) reached the 500 cap; 71% of those chose to carry on.`;
+  histogram(document.getElementById("hist"), { values: req, bins: [0, 25, 50, 100, 150, 200, 300, 400, 500, 700, 1000, 1600], marker: { value: 500, label: "cap 500", color: "var(--s2)" }, W: 460, height: 220 });
+  document.getElementById("sizes").innerHTML = `<tr><th>Size class</th><th class="r">Projects</th><th class="r">Median cycles</th><th class="r">Median model cost</th><th class="r">Customer pays</th></tr>` +
+    Object.entries(ADMIN.projects).map(([k, v]) => `<tr><td>${k}</td><td class="r num">${v.n}</td><td class="r num">${fmt(v.median)}</td><td class="r num">${usd(v.median * CYCLE_USD / 2.95)}</td><td class="r num">${usd(v.median * CYCLE_USD)}</td></tr>`).join("");
+  const s = stats(ADMIN.days);
+  const row = (k, v, cls = "") => `<tr><td class="${cls}">${k}</td><td class="r num ${cls}">${v}</td></tr>`;
+  document.getElementById("waterfall").innerHTML = row("Cycles spent, at list price", usd(s.rev)) + row("− model cost of paid requests", "−" + usd(s.cost)) +
+    row("− model cost of free cycles", "−" + usd(s.free)) + row("− model cost of refunded requests", "−" + usd(s.refunds)) + row("− card fees", "−" + usd(s.fees)) +
+    `<tr><td><b>Gross profit</b></td><td class="r num"><b>${usd(s.profit)}</b> <span class="faint">(${(s.profit / s.rev * 100).toFixed(0)}%)</span></td></tr>` +
+    row("EC2 instance (t4g.medium, ~9 h a day)", "−" + usd(0.0336 * 9 * 30), "faint");
+})();
+
+// ---------------------------------------------------------------- rate card editor
+const draft = JSON.parse(JSON.stringify(RATES)); CLS.forEach(c => { draft.classes[c].markup = RATES.markup; draft.classes[c].drift = c === "deep" ? 25 : 0; });
+draft.classes.deep.markup = 3.0;
+function rateTable() {
+  const s30 = stats(ADMIN.days), r = cardRates(draft);
+  document.getElementById("rate").innerHTML = `<tr><th>Class</th><th>Mapped model</th><th>Vendor $/MTok (in / out / cache read / cache write)</th><th class="r">Card markup</th><th>Cycles per MTok</th><th class="r">Vendor now vs card</th><th class="r">Realised</th></tr>` +
+    CLS.map((c, i) => { const k = draft.classes[c], real = k.markup / (1 + k.drift / 100);
+      const tag = real < draft.floor ? "bad" : real < draft.markup * .9 ? "warn" : "good";
+      return `<tr><td><i class="key" style="background:${C[i]}"></i> ${k.label}</td><td><input class="model" value="${k.model}" data-c="${c}" data-f="model"></td>
+      <td>${KINDS.map(kk => `<input class="num" data-c="${c}" data-v="${kk}" value="${k.vendor[kk]}">`).join(" ")}</td>
+      <td class="r"><input class="num" data-c="${c}" data-f="markup" value="${k.markup.toFixed(2)}"></td>
+      <td><span class="rates">${KINDS.map(kk => fmt(r[c][kk])).join(" / ")}</span></td>
+      <td class="r"><input class="num" data-c="${c}" data-f="drift" value="${k.drift}">%</td>
+      <td class="r"><span class="tag ${tag}">${real.toFixed(2)}×</span></td></tr>`; }).join("");
+  document.querySelectorAll("#rate input").forEach(inp => inp.onchange = () => {
+    const k = draft.classes[inp.dataset.c];
+    if (inp.dataset.v) k.vendor[inp.dataset.v] = +inp.value; else if (inp.dataset.f === "model") k.model = inp.value; else k[inp.dataset.f] = +inp.value;
+    rateTable();
+  });
+  // impact: last 30 days' usage repriced at the draft card
+  let revNow = 0, revNew = 0, cost = 0;
+  CLS.forEach(c => { const b = s30.byClass[c]; revNow += b.rev; cost += b.cost;
+    const curMk = b.cost ? b.rev / b.cost : RATES.markup; const k = draft.classes[c];
+    revNew += b.cost * curMk * (k.markup / RATES.markup) * (1) * (k.vendor.output / RATES.classes[c].vendor.output); });
+  const medNow = 105, medNew = Math.round(medNow * draft.classes.standard.markup / RATES.markup * draft.classes.standard.vendor.output / RATES.classes.standard.vendor.output);
+  const gameNow = 880, gameNew = Math.round(gameNow * medNew / medNow);
+  const d = (a, b, inv) => { const p = (a / b - 1) * 100; if (Math.abs(p) < .5) return `<span class="faint">no change</span>`; return `<span class="${(p > 0) !== !!inv ? "up" : "down"}">${p > 0 ? "+" : ""}${p.toFixed(0)}%</span>`; };
+  document.getElementById("impact").innerHTML =
+    `<div><span class="k">30-day revenue at this card</span><span class="v">${usd(revNew, 0)}</span><span class="d">${d(revNew, revNow)} vs ${usd(revNow, 0)}</span></div>` +
+    `<div><span class="k">Blended markup</span><span class="v">${(revNew / cost).toFixed(2)}×</span><span class="d">now ${(revNow / cost).toFixed(2)}×</span></div>` +
+    `<div><span class="k">A median Standard request</span><span class="v">${medNew} cycles</span><span class="d">${d(medNew, medNow, true)} for customers (now ${medNow})</span></div>` +
+    `<div><span class="k">A median Game</span><span class="v">${fmt(gameNew)} cycles</span><span class="d">${d(gameNew, gameNow, true)} for customers (now ${fmt(gameNow)})</span></div>`;
+}
+rateTable();
+document.getElementById("publish").onclick = () => {
+  const eff = new Date(); eff.setDate(eff.getDate() + 30);
+  document.getElementById("publishNote").innerHTML = `<span class="tag work">draft</span> 2027-02 would take effect on <b>${eff.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</b>. Notice email and in-app banner queued for review. Charges keep using ${RATES.version} until then. <i>(prototype: nothing is saved)</i>`;
+};
+
+// ---------------------------------------------------------------- model change simulator
+function sim() {
+  const c = document.getElementById("simClass").value, pr = +document.getElementById("simPrice").value, tk = +document.getElementById("simTok").value;
+  document.getElementById("simPriceV").textContent = (pr > 0 ? "+" : "") + pr + "%"; document.getElementById("simTokV").textContent = (tk > 0 ? "+" : "") + tk + "%";
+  const cur = RATES.classes[c], real = RATES.markup / (1 + pr / 100);
+  const reqNow = { quick: 30, standard: 105, deep: 260 }[c], reqNew = Math.round(reqNow * (1 + tk / 100));
+  const gameNow = 880, gameNew = Math.round(gameNow * (1 + tk / 100));
+  const costNow = reqNow * CYCLE_USD / RATES.markup, costNew = costNow * (1 + pr / 100) * (1 + tk / 100);
+  const need = +(RATES.markup * (1 + pr / 100)).toFixed(2);
+  let v;
+  if (real >= RATES.markup * .9) v = `<div class="verdict ok"><b>Switch, keep the card.</b> The realised markup stays at ${real.toFixed(2)}×, close to target.${tk < 0 ? ` Customers simply pay ${-tk}% less per request, because it needs fewer tokens.` : ""}</div>`;
+  else if (real >= RATES.floor) v = `<div class="verdict warn"><b>Switch, and watch it.</b> At the current card, markup falls to ${real.toFixed(2)}× (floor ${RATES.floor}×). ${tk < 0 ? `Customers still pay ${-tk}% less per request, and you make ${usd(reqNew * CYCLE_USD - costNew, 3)} on each instead of ${usd(reqNow * CYCLE_USD - costNow, 3)}.` : ""} Next card, consider a ${c} markup of ${need}× to restore target.</div>`;
+  else v = `<div class="verdict bad"><b>Don't switch without a new card.</b> Markup would fall to ${real.toFixed(2)}×, below the ${RATES.floor}× floor. Publish ${c} rates at ${need}× (30 days' notice) before switching, or use the model only where it saves turns.</div>`;
+  document.getElementById("simOut").innerHTML = `
+    <div class="impact" style="margin:0">
+      <div><span class="k">Realised markup, current card</span><span class="v">${real.toFixed(2)}×</span><span class="d">was ${RATES.markup.toFixed(2)}×</span></div>
+      <div><span class="k">Your cost per median request</span><span class="v">${usd(costNew, 3)}</span><span class="d">was ${usd(costNow, 3)}</span></div>
+      <div><span class="k">Customer pays per median request</span><span class="v">${reqNew} cycles</span><span class="d">was ${reqNow}</span></div>
+      <div><span class="k">Customer pays per median Game</span><span class="v">${fmt(gameNew)} cycles</span><span class="d">was ${fmt(gameNow)}</span></div>
+    </div>${v}
+    <p class="footnote">Assumes the class's whole traffic moves to ${document.getElementById("simModel").value}. Verify the token change with a shadow run of 20 recorded requests before switching; the numbers here are only as good as that guess.</p>`;
+}
+["simClass", "simPrice", "simTok", "simModel"].forEach(id => document.getElementById(id).oninput = sim); sim();
+
+// ---------------------------------------------------------------- packs, free cycles, refunds
+function packs() {
+  const s = stats(ADMIN.days.slice(-period)), mk = s.mk;
+  document.getElementById("packMk").textContent = mk.toFixed(2) + "×";
+  const draw = () => {
+    document.getElementById("packs").innerHTML = `<tr><th>Pack</th><th class="r">Price</th><th class="r">Cycles</th><th class="r">Bonus</th><th class="r">Card fee</th><th class="r">Net per cycle</th><th class="r">Model cost if all spent</th><th class="r">Margin</th><th class="r">Sold (30 d)</th></tr>` +
+      PACKS.map((p, i) => { const fee = card_fee(p.price), net = (p.price - fee), cost = p.cycles * CYCLE_USD / mk, m = (net - cost) / p.price;
+        return `<tr><td><b>${p.name}</b></td><td class="r"><input class="num" data-i="${i}" data-f="price" value="${p.price}"></td><td class="r"><input class="num" data-i="${i}" data-f="cycles" value="${p.cycles}"></td>
+        <td class="r num">${((p.cycles / (p.price / CYCLE_USD) - 1) * 100).toFixed(0)}%</td><td class="r num">${usd(fee)}</td><td class="r num">${(net / p.cycles * 100).toFixed(2)}¢</td>
+        <td class="r num">${usd(cost)}</td><td class="r"><span class="tag ${m > .55 ? "good" : m > .45 ? "warn" : "bad"}">${(m * 100).toFixed(0)}%</span></td><td class="r num">${[41, 88, 52, 14][i]}</td></tr>`; }).join("");
+    document.querySelectorAll("#packs input").forEach(inp => inp.onchange = () => { PACKS[inp.dataset.i][inp.dataset.f] = +inp.value; draw(); });
+  };
+  draw();
+  const row = (k, a, b) => `<tr><td>${k}</td><td class="r num">${a}</td><td class="r num">${b}</td></tr>`;
+  document.getElementById("free").innerHTML = `<tr><th></th><th class="r">Cycles</th><th class="r">Model cost</th></tr>` +
+    row("Welcome (300 each, 37 sign-ups)", fmt(37 * 300 * .74) + " spent", usd(37 * 300 * .74 * CYCLE_USD / mk)) +
+    row("Daily refill (30 a day, not cumulative)", fmt(s.free * 0.55 * mk / CYCLE_USD), usd(s.free * .55)) +
+    row("Rewards (remixes, first run, ...)", fmt(s.free * 0.2 * mk / CYCLE_USD), usd(s.free * .2)) +
+    `<tr><td><b>Per sign-up who later bought</b> (14 of 37)</td><td class="r num"></td><td class="r num"><b>${usd((s.free + 37 * 300 * .74 * CYCLE_USD / mk) / 14)}</b></td></tr>`;
+  document.getElementById("refunds").innerHTML = `<tr><th></th><th class="r">Requests</th><th class="r">Model cost</th></tr>` +
+    row("Failed before doing anything (100%)", 23, usd(s.refunds * .35)) + row("Agent couldn't make it work (50%)", 31, usd(s.refunds * .65)) +
+    row("Refund rate", (54 / ADMIN.requests.length * 100).toFixed(1) + "% of requests", "") +
+    `<tr><td colspan="3" class="faint">Most refunded "couldn't make it work": deal/scroll animations in pure BASIC (12). A candidate for a coder.md hint.</td></tr>`;
+}
+packs();
+
+// ---------------------------------------------------------------- people
+document.getElementById("people").innerHTML = `<tr><th>Person</th><th class="r">Balance</th><th class="r">Unspent bought</th><th class="r">Spent (30 d)</th><th class="r">Projects</th><th class="r">Refunded</th><th>Last seen</th><th></th><th></th></tr>` +
+  ADMIN.people.sort((a, b) => b.spent30 - a.spent30).map(p => `<tr><td>${p.name}</td><td class="r num">${fmt(p.balance)}</td><td class="r num">${p.liability ? fmt(p.liability) + ` <span class="faint">(${usd(p.liability * CYCLE_USD)})</span>` : "—"}</td>
+    <td class="r num">${fmt(p.spent30)}</td><td class="r num">${p.projects}</td><td class="r num">${p.refunds || "—"}</td><td class="faint">${p.seen}</td>
+    <td>${p.flag ? `<span class="tag warn flag">${p.flag}</span>` : ""}</td><td><button class="text">Grant…</button></td></tr>`).join("") +
+  `<tr><td><b>Total</b></td><td></td><td class="r num"><b>${fmt(liability / CYCLE_USD)}</b> <span class="faint">(${usd(liability)})</span></td><td class="r num"><b>${fmt(sum(ADMIN.people.map(p => p.spent30)))}</b></td><td colspan="5"></td></tr>`;
+
+overview();
+if (location.hash) tab(location.hash.slice(1));
+</script>
+</body>
+</html>

@@ -20,7 +20,7 @@ from pathlib import Path
 
 PERSON_ID = re.compile(r"[0-9a-f-]{36}|local")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-MAX_GRANT = 1000.0
+MAX_GRANT = 100000                      # cycles at a time
 SEEN_EVERY_S = 300                      # how often "last seen" is written while someone is active
 
 _locks: dict[str, threading.Lock] = {}
@@ -338,4 +338,99 @@ def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
         "people": sorted(people, key=lambda p: -p["cost"]),
         "tools": dict(sorted(tools.items(), key=lambda kv: -kv[1])),
         "models": models,
+    }
+
+
+# -- cycles: the price side of the dashboard ---------------------------------------------------
+# What people were charged against what it cost, by class of model; what is owed (bought cycles
+# not yet spent, which are paid for and never expire); what was given away and refunded.
+
+def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
+    from . import credits
+
+    now = now or time.time()
+    card = credits.card()
+    since = now - days * DAY
+    classes: dict[str, dict] = {key: {"label": spec.get("label", key), "cycles": 0.0, "cost": 0.0, "requests": 0}
+                                for key, spec in card.classes.items()}
+    totals = {"charged": 0, "priced": 0, "cost": 0.0, "requests": 0, "uncharged_cost": 0.0}
+    sizes: list[int] = []
+    owed = {"bought": 0, "free": 0, "people": 0}
+    given = {"welcome": 0, "daily": 0, "reward": 0, "admin": 0, "carried": 0}
+    bought = {"cycles": 0, "revenue": 0.0, "packs": {}}
+    refunded = 0
+    if data.is_dir():
+        for home in sorted(data.iterdir()):
+            if not (home.is_dir() and PERSON_ID.fullmatch(home.name)):
+                continue
+            for r in _requests(home):
+                if r["end"] <= since or "cycles" not in r:
+                    continue
+                totals["requests"] += 1
+                totals["charged"] += int(r["cycles"])
+                totals["priced"] += int(r.get("priced", r["cycles"]))
+                totals["cost"] += float(r.get("cost") or 0)
+                if not r["cycles"]:
+                    totals["uncharged_cost"] += float(r.get("cost") or 0)
+                sizes.append(int(r["cycles"]))
+                for model, spent in (r.get("models") or {}).items():
+                    c = classes.setdefault(card.class_of(model), {"label": model, "cycles": 0.0, "cost": 0.0, "requests": 0})
+                    c["cycles"] += card.cycles({model: spent})
+                    c["cost"] += float(spent.get("cost") or 0)
+                    c["requests"] += 1
+            if not (home / "ledger.jsonl").exists():
+                continue
+            wallet = credits.Wallet(home, now=lambda: now)
+            usable = wallet._usable(wallet.grants())
+            mine = sum(g["left"] for g in usable if g.get("expires") is None)
+            owed["bought"] += mine
+            owed["free"] += sum(g["left"] for g in usable if g.get("expires") is not None)
+            owed["people"] += mine > 0
+            for e in wallet.entries():
+                try:
+                    at = calendar.timegm(time.strptime(e["at"], "%Y-%m-%dT%H:%M:%SZ"))
+                except (KeyError, ValueError):
+                    continue
+                if at <= since:
+                    continue
+                if e.get("kind") == "grant":
+                    if e.get("source") == "pack":
+                        bought["cycles"] += e["cycles"]
+                        bought["revenue"] += float(e.get("price") or 0)
+                        bought["packs"][e.get("pack")] = bought["packs"].get(e.get("pack"), 0) + 1
+                    elif e.get("source") in given:
+                        given[e["source"]] += e["cycles"]
+                elif e.get("kind") == "refund":
+                    refunded += e["cycles"]
+    for c in classes.values():
+        c["markup"] = round(c["cycles"] * card.cycle_usd / c["cost"], 2) if c["cost"] else None
+        c["cycles"], c["cost"] = round(c["cycles"]), round(c["cost"], 4)
+    revenue = totals["charged"] * card.cycle_usd
+    markup = revenue / totals["cost"] if totals["cost"] else None
+    # A pack's margin: its price, less the card fee, less what its cycles cost us at the markup actually realised.
+    packs = []
+    for key, spec in credits.PACKS.items():
+        fee = spec["price"] * credits.CARD_FEE[0] + credits.CARD_FEE[1]
+        cost = spec["cycles"] * card.cycle_usd / (markup or card.markup)
+        packs.append({"id": key, **spec, "fee": round(fee, 2), "cost": round(cost, 2),
+                      "margin": round(spec["price"] - fee - cost, 2),
+                      "margin_share": round((spec["price"] - fee - cost) / spec["price"], 3),
+                      "sold": bought["packs"].get(key, 0)})
+    sizes.sort()
+    return {
+        "card": {"version": card.version, "markup": card.markup, "floor": card.floor, "cycle_usd": card.cycle_usd,
+                 "problems": card.check(),
+                 "classes": {k: {"label": v.get("label", k), "match": v.get("match", []), "vendor": v["vendor"],
+                                 "cycles": v["cycles"]} for k, v in card.classes.items()}},
+        "days": days,
+        "totals": {**totals, "cost": round(totals["cost"], 4), "uncharged_cost": round(totals["uncharged_cost"], 4),
+                   "revenue": round(revenue, 2), "markup": round(markup, 2) if markup else None,
+                   "median": sizes[len(sizes) // 2] if sizes else 0,
+                   "p90": sizes[min(len(sizes) - 1, int(0.9 * len(sizes)))] if sizes else 0},
+        "classes": classes,
+        "owed": {**owed, "usd": round(owed["bought"] * card.cycle_usd, 2)},
+        "given": {**given, "cost": round(sum(given.values()) * card.cycle_usd / card.markup, 2)},
+        "refunded": refunded,
+        "bought": {**bought, "revenue": round(bought["revenue"], 2)},
+        "packs": packs,
     }

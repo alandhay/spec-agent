@@ -8,7 +8,8 @@ must then carry a sign-in token, and each person gets a workbench of their own -
 their projects, an emulator and a conversation.
 
 Projects, the library, hand-written programs and uploads are described in
-PROJECTS.md. What the page shows of the agent (its messages, status, budget and
+PROJECTS.md, and the cycles people spend in credits.py. What the page shows of the agent
+(its messages, status, cycles and
 files) arrives on one long response as it changes, as do the emulator's screen and
 sound; each is a series of length-prefixed frames.
 """
@@ -30,7 +31,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import admin
+from . import admin, credits
 from . import bench as workbench
 from . import mcp
 from .agent import Session, second_program
@@ -52,8 +53,7 @@ CLIENT = os.environ.get("SPECDEV_COGNITO_CLIENT", "")
 AUTH_DOMAIN = os.environ.get("SPECDEV_COGNITO_DOMAIN", "")    # e.g. name.auth.us-east-1.amazoncognito.com
 BUCKET = os.environ.get("SPECDEV_BUCKET", "") if POOL else ""  # where the library of projects is kept
 DATA = Path(os.environ.get("SPECDEV_DATA") or workbench.ROOT / "data")
-STARTING_BUDGET = float(os.environ.get("SPECDEV_STARTING_BUDGET", "10"))  # dollars a new person can spend
-TOP_UPS = (5, 10, 20)                                         # dollars a person can add at a time
+STARTING_BUDGET = float(os.environ.get("SPECDEV_STARTING_BUDGET", "10"))  # the old dollar budgets (carried over as cycles)
 MAX_RUNNING = int(os.environ.get("SPECDEV_MAX_RUNNING", "6"))  # requests being worked on at once
 IDLE_S = float(os.environ.get("SPECDEV_IDLE_MINUTES", "30")) * 60
 IDLE_DESK_S = float(os.environ.get("SPECDEV_DESK_IDLE_MINUTES", "30")) * 60   # a project left idle this long stops
@@ -103,13 +103,23 @@ def budget_of(home: Path) -> dict:
     return {**account, "remaining": round(account["granted"] - account["spent"], 4)}
 
 
-def change_account(home: Path, entry: dict, *, granted: float = 0, spent: float = 0) -> None:
-    """Add to what a person has been granted or has spent, and log why."""
+def wallet(home: Path) -> credits.Wallet:
+    """A person's cycles. The first time, what was left of their old dollar budget (if they had one) is carried over."""
+    if (home / "ledger.jsonl").exists():
+        return credits.Wallet(home)
+    old = (home / "account.json").exists() or (home / "usage.json").exists()
+    return credits.Wallet(home, carried_usd=budget_of(home)["remaining"] if old else None)
+
+
+def wallet_of(home: Path) -> dict | None:
+    """A person's wallet as the admin page lists it, without opening one for someone who has none yet."""
+    return credits.Wallet(home).summary() if (home / "ledger.jsonl").exists() else None
+
+
+def log_entry(home: Path, entry: dict) -> None:
+    """Note a request, a pack bought or a grant in the person's log (what the admin dashboard is worked out from)."""
     with admin.lock_for(home):
-        account = read_account(home)
-        account["granted"] = round(account["granted"] + granted, 4)
-        account["spent"] = round(account["spent"] + spent, 4)
-        (home / "account.json").write_text(json.dumps(account))
+        home.mkdir(parents=True, exist_ok=True)
         with open(home / "log.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(entry) + "\n")
 
@@ -134,7 +144,9 @@ class Desk:
         self.bench = workbench.Bench(project.programs, home=ws.home, scratch=ws.home / "emulator" / project.id)
         self.session = Session(self.bench, gate=ws._gate, on_done=self._record, on_event=self._keep,
                                events=project.events(), resume=project.meta["session"], memory=ws.memory,
-                               on_result=self._run_frame, projects=self, on_idle=self._idle)
+                               on_result=self._run_frame, projects=self, on_idle=self._idle,
+                               price=lambda models: credits.card().cycles(models),
+                               limit=(lambda: ws.wallet.hold(project.id)) if ws.hosted else None)
         self.edited: set[str] = set()       # files changed by hand since the agent last worked
         self._request: tuple[str, str | None, str] = ("", None, "")   # the last request: text, picture, kind
         self._handoff: dict | None = None   # a new project the agent asked for, started when it stops
@@ -186,6 +198,8 @@ class Desk:
         The new project gets a desk of its own; the page follows it only if it was showing this one.
         """
         self.active = time.time()
+        if self.ws.hosted:
+            self.ws.wallet.release(self.project.id)       # a request that ended without being charged
         handoff, self._handoff = self._handoff, None
         if handoff is None:
             return
@@ -208,21 +222,40 @@ class Desk:
     def _keep(self, event: dict) -> None:
         self.project.add_event({k: v for k, v in event.items() if k != "n"})
 
-    def _record(self, request: dict) -> None:
-        """A request finished: note it in the project, copy the project to the library, charge for it."""
-        project = self.project
+    def _record(self, request: dict) -> int:
+        """A request finished: charge for it, note it in the project, copy the project to the library.
+
+        Returns the cycles it was charged (what the page shows). A request that failed before it
+        did anything is not charged.
+        """
+        project, card = self.project, credits.card()
         self.active = time.time()
-        project.meta.update(updated=time.time(), cost=project.meta.get("cost", 0) + request["cost"],
+        cycles = card.charge(request.get("models") or {})
+        entry = {**request, "project": project.id, "card": card.version, "priced": cycles}
+        if self.ws.hosted:
+            charge = self.ws.wallet.settle(project.id, cycles, {
+                "request": " ".join(request["request"].split())[:200], "project": project.id,
+                "card": card.version, "cost": request.get("cost", 0)})
+            cycles = charge["cycles"]
+            if request.get("failed") and not request.get("tools"):
+                if self.ws.wallet.refund(charge["id"], why="The request failed before it did anything."):
+                    cycles = 0
+            entry["charge"] = charge["id"]
+            log_entry(self.ws.home, {**entry, "cycles": cycles})
+        spent_on = project.meta.get("spent_on") or {}
+        for kind, n in credits.spent_on(request.get("tools") or [], cycles).items():
+            spent_on[kind] = round(spent_on.get(kind, 0) + n, 2)
+        project.meta.update(updated=time.time(), cost=round(project.meta.get("cost", 0) + request.get("cost", 0), 5),
+                            cycles=project.meta.get("cycles", 0) + cycles, spent_on=spent_on,
                             session=request.get("session") or project.meta["session"],
                             main=self.bench.last_run or project.meta["main"])
         png = self.bench.view()
         if png:
             (project.folder / "thumb.png").write_bytes(png)
-        project.keep_version("after: " + " ".join(request["request"].split())[:80])
+        project.keep_version("after: " + " ".join(request["request"].split())[:80], cycles=cycles)
         project.save()
         self.ws.library.publish(project)
-        if self.ws.hosted:
-            self.ws._change({**request, "project": project.id}, spent=request["cost"])
+        return cycles
 
     def _load_main(self) -> None:
         """Put the project's program on the emulator, without holding anything up."""
@@ -332,8 +365,11 @@ class Desk:
         tape = source.with_suffix(".tap") if source and source.suffix.lower() != ".tap" else source
         if not tape or not tape.is_file():
             raise Refused("Run the program first: the link shares the program as it was last run.")
+        cycles = project.meta.get("cycles", 0)
+        story = {"cycles": cycles, "size": credits.size_of(cycles), "steps": len(project.versions())}
         project.meta["share"] = SHARES.publish(project.meta.get("share"), project.meta["name"], tape.read_bytes(),
-                                               source if source.suffix.lower() in SOURCE_TYPES and source.is_file() else None)
+                                               source if source.suffix.lower() in SOURCE_TYPES and source.is_file() else None,
+                                               story)
         project.save()
         self.ws.library.publish(project)
         return f"/play/{project.meta['share']}.html"
@@ -374,6 +410,8 @@ class Workspace:
         self.asleep = False
         self.email = ""                     # hosted: the sign-in address, from the token
         self._cpu: tuple[float, float] | None = None
+        self.wallet = wallet(self.home) if self.hosted else None
+        self._daily = ""                    # the day today's free cycles were given
         self.desk_for(self.library.current)
 
     # -- desks ---------------------------------------------------------------------
@@ -453,32 +491,35 @@ class Workspace:
         return self.focused.files()
 
     # -- spending -----------------------------------------------------------
-    # Hosted, each person has a budget: what they have been granted (a starting amount plus
-    # top-ups) less what their requests have cost. account.json holds the two totals and
-    # log.jsonl every request and top-up behind them.
-
-    def _change(self, entry: dict, *, granted: float = 0, spent: float = 0) -> None:
-        change_account(self.home, entry, granted=granted, spent=spent)
+    # Hosted, each person has a wallet of cycles (credits.py): ledger.jsonl holds every grant,
+    # pack bought, charge and refund; log.jsonl every request with its tokens and cost.
 
     def budget(self) -> dict | None:
-        """What this person has left to spend; None where there are no budgets (your own machine)."""
+        """This person's cycles, for the page; None where there are none (your own machine)."""
         if not self.hosted:
             return None
-        return {**budget_of(self.home), "top_ups": TOP_UPS}
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        if self._daily != today:
+            self._daily = today
+            self.wallet.daily()
+        return self.wallet.summary()
 
     @property
     def is_admin(self) -> bool:
         return not self.hosted or self.email.lower() in ADMINS
 
-    def top_up(self, amount: float) -> None:
-        # In a real service this is the moment to charge the customer, and to add the
-        # amount only once the payment has gone through. Here it is simply granted.
-        self._change({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "top_up": amount}, granted=amount)
+    def top_up(self, pack: str) -> None:
+        # In a real service this is the moment to take the payment, and to add the cycles
+        # only once it has gone through. Here they are simply granted.
+        grant = self.wallet.buy(pack)
+        log_entry(self.home, {"at": credits.stamp(), "top_up": credits.PACKS[pack]["price"], "pack": pack,
+                              "cycles": grant["cycles"]})
 
     def _gate(self) -> str | None:
         budget = self.budget()
-        if budget and budget["remaining"] <= 0:
-            return "Your budget is used up. Top up to carry on."
+        if budget and budget["available"] < 1:
+            return ("You have no cycles left." if not budget["held"] else
+                    "Your other projects at work are holding the rest of your cycles.") + " Add a cassette of cycles to carry on."
         if running_requests() >= MAX_RUNNING:
             return "The workbench is busy with other requests. Try again in a minute."
         return None
@@ -551,9 +592,11 @@ class Workspace:
     def info(self) -> dict:
         project = self.library.current
         shared = project.meta.get("share")
+        cycles = project.meta.get("cycles", 0)
         return {"id": project.id, "name": project.meta["name"], "summary": project.meta.get("summary") or "",
                 "share": f"/play/{shared}.html" if shared else None,
-                "admin": self.is_admin, "email": self.email}
+                "admin": self.is_admin, "email": self.email,
+                "cycles": cycles, "size": credits.size_of(cycles), "spent_on": project.meta.get("spent_on") or {}}
 
     def stats(self) -> dict:
         """How hard the machine and this person's emulator are working (Linux; little is known elsewhere)."""
@@ -594,7 +637,7 @@ def event_frames(ws: Workspace, generation: int, after: int, idle_s: float = 1.0
     while True:
         version = ws.session.wait_change(version, idle_s)
         snap = ws.session.snapshot(generation, after)
-        state = {key: snap[key] for key in ("generation", "running", "started", "busy", "live")}
+        state = {key: snap.get(key) for key in ("generation", "running", "started", "busy", "live", "meter")}
         state.update(budget=ws.budget(), project=ws.info(), files=ws.files(), desks=ws.desk_states())
         events = snap["events"]
         if events or state != shown:
@@ -864,12 +907,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not ws.is_admin:
                     return self._json(403, {"error": "This is for the workbench's administrators."})
                 if url.path == "/api/admin/people":
-                    return self._json(200, {"people": admin.people(DATA, POOL_ADMIN, budget_of if POOL else lambda h: None),
-                                            "you": ws.home.name, "hosted": bool(POOL), "grants": [5, 10, 20, 50]})
+                    return self._json(200, {"people": admin.people(DATA, POOL_ADMIN, wallet_of if POOL else lambda h: None),
+                                            "you": ws.home.name, "hosted": bool(POOL), "grants": [100, 500, 1000, 5000]})
                 if url.path == "/api/admin/stats":
                     live = {"running": running_requests(), "people_online": sum(1 for w in list(WORKSPACES.values()) if w.watching),
                             "desks": sum(len(w.desks) for w in list(WORKSPACES.values())), "machine": ws.stats()}
-                    return self._json(200, {**admin.stats(DATA), "live": live})
+                    return self._json(200, {**admin.stats(DATA), "pricing": admin.pricing(DATA), "live": live})
                 if url.path == "/api/admin/log":
                     home = DATA / query.get("id", "")
                     if admin.PERSON_ID.fullmatch(home.name) and home.is_dir():
@@ -880,6 +923,9 @@ class Handler(BaseHTTPRequestHandler):
                 data = ws.library.current.version_file(int(query.get("n", 0)), query.get("name", ""))
                 if data is not None:
                     return self._send(200, data, "text/plain; charset=utf-8")
+            if url.path == "/api/wallet":
+                return self._json(200, {"wallet": ws.budget(), "history": ws.wallet.history() if ws.wallet else [],
+                                        "bands": credits.BANDS})
             if url.path == "/api/memory":
                 return self._json(200, {"notes": ws.memory.notes()})
             if url.path == "/api/events":
@@ -943,14 +989,14 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused("Who?")
         if path == "/api/admin/grant":
             amount = body.get("amount")
-            if not isinstance(amount, (int, float)) or not 0 < amount <= admin.MAX_GRANT:
-                raise Refused(f"Grant between $0 and ${admin.MAX_GRANT:.0f}.")
+            if not isinstance(amount, int) or isinstance(amount, bool) or not 0 < amount <= admin.MAX_GRANT:
+                raise Refused(f"Grant between 1 and {admin.MAX_GRANT:,} cycles.")
             if not POOL:
-                raise Refused("There are no budgets on your own machine.")
+                raise Refused("There are no cycles to grant on your own machine.")
             home.mkdir(parents=True, exist_ok=True)
-            change_account(home, {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "grant": amount,
-                                  "by": ws.email}, granted=amount)
-            return {"account": budget_of(home)}
+            wallet(home).grant(amount, "admin", note=str(body.get("note") or "From the workbench"), by=ws.email)
+            log_entry(home, {"at": credits.stamp(), "grant": amount, "by": ws.email})
+            return {"account": wallet_of(home)}
         if path == "/api/admin/suspend":
             on = bool(body.get("suspended"))
             if user == ws.home.name and on:
@@ -1055,9 +1101,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise Refused("Which keys?")
                 ws.bench.keys([str(key) for key in keys], bool(body.get("down")))
             elif path == "/api/topup":
-                if not ws.hosted or body.get("amount") not in TOP_UPS:
-                    raise Refused("That amount cannot be added.")
-                ws.top_up(body["amount"])
+                if not ws.hosted or body.get("pack") not in credits.PACKS:
+                    raise Refused("There is no such pack.")
+                ws.top_up(body["pack"])
                 reply["budget"] = ws.budget()
             else:
                 return self._json(404, {"error": "not found"})

@@ -1,0 +1,31 @@
+{
+  "version": "2027-01",
+  "published": "2026-12-13",
+  "cycle_usd": 0.01,
+  "markup": 3.0,
+  "floor": 2.2,
+  "minimum_charge": 1,
+  "default": "frontier",
+  "classes": {
+    "quick": {
+      "label": "Quick", "match": ["haiku"],
+      "vendor": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+      "cycles": {"input": 30, "output": 150, "cache_read": 3, "cache_write": 38}
+    },
+    "standard": {
+      "label": "Standard", "match": ["sonnet"],
+      "vendor": {"input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_write": 2.50},
+      "cycles": {"input": 600, "output": 3000, "cache_read": 60, "cache_write": 750}
+    },
+    "deep": {
+      "label": "Deep", "match": ["opus"],
+      "vendor": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00},
+      "cycles": {"input": 1200, "output": 6000, "cache_read": 60, "cache_write": 1500}
+    },
+    "frontier": {
+      "label": "Frontier", "match": ["fable", "mythos"],
+      "vendor": {"input": 8.00, "output": 40.00, "cache_read": 0.20, "cache_write": 10.00},
+      "cycles": {"input": 2400, "output": 12000, "cache_read": 60, "cache_write": 3000}
+    }
+  }
+}

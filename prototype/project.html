@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecDev · Blackjack build timeline (Cycles prototype)</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 24px; display: grid; gap: 18px; }
+  .hero { display: grid; grid-template-columns: 300px 1fr; gap: 22px; align-items: center; }
+  .hero h1 { font-size: 28px; }
+  .stats { display: flex; gap: 28px; margin: 12px 0; flex-wrap: wrap; }
+  .stat b { display: block; font: 700 24px var(--grotesk); }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .scale { display: flex; gap: 2px; margin-top: 6px; font-size: 11px; color: var(--faint); }
+  .scale div { flex: 1; border-top: 3px solid var(--chip); padding-top: 4px; }
+  .scale div.here { border-color: var(--accent); color: var(--text); }
+  /* cumulative chart */
+  .cum { margin-top: 4px; }
+  /* timeline */
+  .tl { display: grid; gap: 0; position: relative; }
+  .st { display: grid; grid-template-columns: 22px 140px 1fr 120px; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .st:last-child { border-bottom: 0; }
+  .st .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--s1); margin: 6px auto 0; box-shadow: 0 0 0 3px var(--panel); }
+  .st.refund .dot { background: var(--faint); } .st.running .dot { background: var(--zx-yellow); animation: pulse 1s infinite; }
+  .st .when { font-size: 11.5px; color: var(--faint); margin-top: 6px; }
+  .st .req { font-size: 14px; margin-bottom: 4px; }
+  .st .note { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+  .st .meta { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--faint); flex-wrap: wrap; }
+  .st .meta .split { width: 160px; height: 6px; }
+  .st .right { text-align: right; display: grid; gap: 6px; justify-items: end; }
+  .st .right .cyc { font-size: 16px; font-weight: 600; }
+  .st .right .bar { width: 120px; height: 4px; background: var(--chip); border-radius: 2px; overflow: hidden; }
+  .st .right .bar i { display: block; height: 100%; background: var(--s1); border-radius: 2px; }
+  .st .frame { width: 140px; }
+  .st .restore { font-size: 11.5px; padding: 2px 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div id="heroScreen"></div>
+    <div>
+      <div class="faint" style="font-size:12px">PROJECT</div>
+      <h1>Blackjack</h1>
+      <div class="muted">A graphical blackjack with betting, splits, and a tune when you win.</div>
+      <div class="stats">
+        <div class="stat"><b class="cyc">1,840</b><span>cycles to build</span></div>
+        <div class="stat"><b>9</b><span>steps</span></div>
+        <div class="stat"><b class="num">4</b><span>days</span></div>
+        <div class="stat"><b class="num">2.1 KB</b><span>of BASIC + UDGs</span></div>
+        <div class="stat"><b class="num">140</b><span>cycles refunded</span></div>
+      </div>
+      <div style="font-size:12px" class="muted">Size, against every finished project on SpecDev</div>
+      <div class="scale"><div>Sketch<br>&lt;100</div><div>Program<br>100–500</div><div>Game<br>500–1,500</div><div class="here">Epic<br>1,500+ · you're here</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Cycles over the life of the project</h2>
+    <p class="lede">Running total after each step. Hover a point to see the step.</p>
+    <div id="cum" class="cum"></div>
+    <details class="tableview"><summary>Show as a table</summary><table id="cumTable"></table></details>
+  </div>
+
+  <div class="card">
+    <h2>Where the cycles went</h2>
+    <p class="lede">Each request's cycles, split by what the agent was doing (share of its tool calls).</p>
+    <div id="split"></div>
+  </div>
+
+  <div class="card">
+    <h2>Build timeline</h2>
+    <p class="lede">Every request, the screen it ended on, and what it cost. Restore any step to go back to that version.</p>
+    <div class="tl" id="tl"></div>
+  </div>
+</div>
+<script src="assets/data.js"></script>
+<script src="assets/charts.js"></script>
+<script>
+protoBar("project.html");
+document.getElementById("heroScreen").appendChild(zx("blackjack", 3));
+const P = PROJECTS[0];
+document.getElementById("split").innerHTML = splitBar(P.split) + `<div style="height:10px"></div>` + splitLegend(P.split);
+
+let total = 0; const cum = [];
+TIMELINE.forEach(t => { total += t.cycles; cum.push(total); });
+lineChart(document.getElementById("cum"), { series: [{ name: "Cycles so far", color: "var(--s1)", values: cum }], labels: TIMELINE.map((t, i) => "Step " + (i + 1)), fmt: v => fmt(v), height: 200, endLabels: false, W: 1000 });
+document.getElementById("cumTable").innerHTML = `<tr><th>Step</th><th>Request</th><th class="r">Cycles</th><th class="r">Running total</th></tr>` +
+  TIMELINE.map((t, i) => `<tr><td>${i + 1}</td><td>${t.req}</td><td class="r num">${fmt(t.cycles)}</td><td class="r num">${fmt(cum[i])}</td></tr>`).join("");
+
+const maxC = Math.max(...TIMELINE.map(t => t.charged || t.cycles));
+TIMELINE.slice().reverse().forEach((t, ri) => {
+  const i = TIMELINE.length - 1 - ri;
+  const d = document.createElement("div"); d.className = "st " + t.outcome;
+  const frame = document.createElement("div"); frame.className = "frame"; frame.appendChild(zx(t.frame[0], t.frame[1], false));
+  const tag = t.outcome === "refund" ? `<span class="tag good">refunded</span>` : t.outcome === "running" ? `<span class="tag work">working</span>` : "";
+  d.innerHTML = `<div><div class="dot"></div></div>`;
+  d.appendChild(frame);
+  d.insertAdjacentHTML("beforeend", `<div><div class="when">Step ${i + 1} · ${t.at}</div><div class="req">${t.req}</div>${t.note ? `<div class="note">${t.note}</div>` : ""}
+    <div class="meta">${splitBar(t.split)}<span>${t.turns} turns</span>${tag}</div></div>
+    <div class="right"><span class="cyc">${t.outcome === "refund" ? `0` : t.outcome === "running" ? "32…" : fmt(t.cycles)}</span>
+      ${t.outcome === "refund" ? `<span class="faint" style="font-size:11px">${t.charged} charged, ${t.refunded} back</span>` : `<div class="bar"><i style="width:${(t.cycles / maxC * 100).toFixed(0)}%"></i></div>`}
+      ${t.outcome === "refund" ? "" : `<span class="faint" style="font-size:11px">${sizeClass(t.cycles) === "Sketch" ? "small change" : t.cycles < 500 ? "feature" : "big step"}</span>`}
+      ${t.outcome !== "running" ? `<button class="restore">Restore</button>` : ""}</div>`);
+  document.getElementById("tl").appendChild(d);
+});
+</script>
+</body>
+</html>
