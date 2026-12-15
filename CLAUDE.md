@@ -13,10 +13,13 @@ A Windows-only toolkit for driving a ZX Spectrum emulator (Fuse, 128K mode) from
 - `jupiter/` – the one-off conversion that `specart` was generalised from; it has its own older `convert.py`, not shared with `specart/convert.py`.
 - `deploy/` – hosting `specdev` on AWS (stack `specdev`, us-east-1): CloudFormation template, instance install script, `deploy.py`, and `check.sh`/`smoke.py` to test it (see `deploy/README.md`). The hosted page is served from S3, not by `server.py`, and the instance stops itself when unused.
 - `programs/` – BASIC programs written with the `spectrum-dev` agent (`.bas` plus generated `.tap`; scratch output in `programs/out/`).
+- `prototype/` – static HTML mockup of the cycles/credit system in `specdev/CREDITS.md` (sample data, talks to nothing; open `prototype/index.html`).
 
 Git repository: https://github.com/alandhay/spec-agent. `backups/` (not checked in) holds older zip snapshots.
 
 ## Commands
+
+Prerequisites: Windows 10/11, Python 3.11+, and Fuse installed at `C:/Program Files (x86)/Fuse/` (or edit `launch.path` in `specbot.toml`). Emulator commands fail if Fuse isn't where the config expects it.
 
 The project path contains a space, so quote it. Use the venv directly (`.venv/Scripts/python.exe`, `.venv/Scripts/specbot.exe`); `specbot` is installed editable from this folder.
 
@@ -28,7 +31,7 @@ pip install -e ".[dev]"                               # specbot + pytest
 .venv/Scripts/python.exe -m pytest -m integration     # needs Fuse sitting in the 128K BASIC editor
 ```
 
-`specart` and `specdev` are not listed packages in `pyproject.toml`; run them from the project root with `python -m specart` / `python -m specdev`. `specart` needs `numpy` and `numba` (undeclared, installed in `.venv`); `specdev` needs `claude-agent-sdk` (`pip install -e ".[agent]"`). pytest takes ~25 s just to start in this OneDrive folder. `tests/test_specart.py` skips itself when numba is missing. The numba kernels compile on first use (cached afterwards), which makes the first specart test run or conversion slow.
+`specart` and `specdev` are not listed packages in `pyproject.toml`; run them from the project root with `python -m specart` / `python -m specdev`. `specart` needs `numpy` and `numba` (undeclared, installed in `.venv`); `specdev` needs `claude-agent-sdk` (`pip install -e ".[agent]"`). The `hosted` extra (`pip install -e ".[hosted]"`) adds what the Linux/AWS deploy relies on: `claude-agent-sdk`, `python-xlib`, `PyJWT[crypto]`, `boto3`. pytest takes ~25 s just to start in this OneDrive folder. `tests/test_specart.py` skips itself when numba is missing. The numba kernels compile on first use (cached afterwards), which makes the first specart test run or conversion slow. CI (GitHub Actions, `.github/workflows/tests.yml`) runs the unit tests on every push on Ubuntu (so they must not need Windows APIs or numba) and, on a Linux runner, the Landlock self-check, Claude Code starting while confined, and the workbench smoke test (Fuse and sjasmplus, confined).
 
 Emulator loop (no keyboard focus needed; each `load` restarts Fuse with a clean machine):
 
@@ -46,6 +49,7 @@ python -m specart convert photo.jpg [--mode multicolour|standard] [--fit fit|fil
 python -m specart serve                # http://127.0.0.1:8765
 python -m specdev [--port 8766]        # coding agent page, http://127.0.0.1:8766
 python deploy/deploy.py                # push the current code to the hosted instance and restart it
+python deploy/update_stack.py          # apply deploy/specdev.yaml changes; refuses anything that would add/remove/replace a resource
 python tetris/build.py                 # -> tetris/build/tetris.tap and .sna
 python tetris/build.py --test NAME     # scripted self-playing build
 python tetris/tests.py [NAME ...] [-v] # build + run on the emulator; --look decodes the current screen
@@ -82,9 +86,10 @@ Three layers, each usable without the one above:
 - `projects.py` – `Project` (a folder: programs, `chat.jsonl`, `project.json` with its name and summary, thumbnail, and `history/` versions of the sources with `keep_version`/`restore`) and `Library` (one person's projects, copied to S3 when a bucket is set and fetched back when the local copy is missing). `PROJECTS.md` is the spec for projects, the library, hand-written programs and image uploads.
 - `debugger.py` – breakpoints for the agent's `debug_program` tool: turns breakpoints given with registers, labels (from the assembler's `.sym`) and `byte`/`word X` into a Fuse `--debugger-command` script (each hit prints a marker, PC and the values, then continues; `$hN` counters limit hits) and parses Fuse's stdout back into a line per hit. Linux backend only: `Bench.debug` restarts the headless Fuse with the script and its stdout in a file. Fuse 1.6.0 crashes at start-up if SDL's "dummy" audio driver is used (as on CI without sound) - the workbench's disk audio avoids it. Register names in Fuse expressions are `z80:hl`, `z80:af_` and so on; bare `PC` is a syntax error.
 - `share.py` – share links: `Shares` writes `play/<id>.html|.tap|.bas` under `DATA/shared` (served by `server.py` locally) and, hosted, to `site/play/` in the bucket; the page runs the tape in JSSpeccy 3, fetched from its pinned release (`player_files`) into `DATA/player` locally and into `site/player/` by `deploy.py`.
-- `admin.py` + `static/admin.html` – the admin page: everyone with a folder or a Cognito account, with their `person.json` (address, last seen, suspended), budget and request log; invite, grant credit, suspend (Cognito plus a server-side refusal, since ID tokens last 24 h). Admins are `SPECDEV_ADMINS`; locally, you.
-- `mcp.py` – an MCP server at `/mcp/<key>` so assistants can drive one person's workbench (see `deploy/README.md`).
-- `server.py` + `static/index.html` – stdlib HTTP server on 127.0.0.1. The page follows the SpecDev Workbench design (direction 2a): a project browser (every project with its files and, on hover, its summary), a top bar with the status pill, the agent's steps as coloured rows, and a strip of the agent's runs under the screen (each run's last frame is kept in the project's `runs/` folder by `Workspace._run_frame`); what the page shows of the agent (events, status, the reply being written, budget, files) is pushed on `/api/events.stream` (`event_frames`) as it changes, and the emulator's screen and sound on `/api/screen.stream` and `/api/sound.stream`, all long length-prefixed responses (`/api/events` remains for scripts such as `deploy/check.sh`) and key presses are posted to `/api/keys`. Sound, live keys, reset and server stats need the Linux backend. POSTs must be JSON (keeps other sites from posting to it). Locally there is one `Workspace` (person `local`, projects under `data/local/`, no sign-in; the top-level `programs/` folder is not used by it). With `SPECDEV_COGNITO_*` set (the hosted case) each request needs a Cognito ID token in a cookie and each person gets their own `Workspace` (folder under `SPECDEV_DATA`, bench, session), with a budget (`account.json`: a starting amount plus top-ups, less the cost of their requests; `top_up` is where a real service would take payment), a log of every request and its cost (`log.jsonl`), and idle sleep.
+- `admin.py` + `static/admin.html` – the admin page: everyone with a folder or a Cognito account, with their `person.json` (address, last seen, suspended), budget and request log; invite, grant credit, suspend (Cognito plus a server-side refusal, since ID tokens last 24 h). Admins are `SPECDEV_ADMINS`; locally, you. It also serves the usage dashboard (`admin.stats()`): day-by-day spending, requests and active people, uptime (`uptime`/`uptime_7`/`uptime_30`), emulator and agent time, peak concurrency, model calls and cost/tokens by model family (`family()` groups ids into Haiku/Sonnet/Opus), fed by per-minute accounting in `server.py`.
+- `credits.py` + `rates.json` – cycles, what people spend (design and reasoning in `CREDITS.md`). `RateCard` prices tokens by model class (matched from the model id; an unknown id is priced as the dearest class) at vendor price × markup in cycles of 1¢; every charge records the card version, so change prices by publishing a new card, and `RateCard.check()` flags any rate below the floor markup. `Wallet` is a person's `ledger.jsonl` (grants, charges, refunds): welcome and daily cycles expire, bought packs (C15–C90) never do, spending takes the soonest-expiring first, and a request holds up to `SPECDEV_REQUEST_LIMIT` (500) while it runs and is never charged more than it held. The agent's meter (`Session._meter`) prices each model call as it arrives and pauses the request at the limit. The SDK's `ResultMessage` cost and `model_usage` are running totals for the agent process, so `Session._own_usage` takes each request's share. Old dollar budgets carry over at their selling value (remaining × markup ÷ 1¢). Hosted only; locally projects still count cycles. `admin.pricing()` gives the dashboard realised markup by class, what is owed in unspent bought cycles, cycles given away, and pack margins.
+- `mcp.py` + `static/widget.html` – an MCP server at `/mcp/<key>` so assistants can drive one person's workbench (see `deploy/README.md`); `widget.html` is the MCP Apps widget served through the MCP Apps handshake.
+- `server.py` + `static/index.html` – stdlib HTTP server on 127.0.0.1. The page follows the SpecDev Workbench design (direction 2a): a project browser (every project with its files and, on hover, its summary), a top bar with the status pill, the agent's steps as coloured rows, and a strip of the agent's runs under the screen (each run's last frame is kept in the project's `runs/` folder by `Workspace._run_frame`); what the page shows of the agent (events, status, the reply being written, budget, files) is pushed on `/api/events.stream` (`event_frames`) as it changes, and the emulator's screen and sound on `/api/screen.stream` and `/api/sound.stream`, all long length-prefixed responses (`/api/events` remains for scripts such as `deploy/check.sh`) and key presses are posted to `/api/keys`. Sound, live keys, reset and server stats need the Linux backend. POSTs must be JSON (keeps other sites from posting to it). Locally there is one `Workspace` (person `local`, projects under `data/local/`, no sign-in; the top-level `programs/` folder is not used by it). With `SPECDEV_COGNITO_*` set (the hosted case) each request needs a Cognito ID token in a cookie and each person gets their own `Workspace` (folder under `SPECDEV_DATA`, bench, session), with a budget (`account.json`: a starting amount plus top-ups, less the cost of their requests; `top_up` is where a real service would take payment), a log of every request with its cost and tokens by kind and by model (`log.jsonl`), and idle sleep.
 
 `prompt.md` is the lead's system prompt and `coder.md` the coder's. `coder.md` overlaps with `.claude/agents/spectrum-dev.md` (which describes the same loop through the `specbot` CLI); a change to the BASIC rules or working method belongs in both.
 
@@ -108,3 +113,19 @@ Tests avoid key input entirely: with `-DTEST=1` the game skips the title screen,
 - A BASIC report on the last screen row (`0 OK, 170:1`) is the signal that a program finished; a program that loops forever or waits at INPUT/`scroll?` never produces one.
 - Don't claim a Spectrum program or picture works without running it on the emulator and reading the result back.
 - `.claude/agents/spectrum-dev.md` and `spectrum-artist.md` hold the detailed working procedures for writing Spectrum programs and converting images; delegate to those agents or follow those files. Note `spectrum-dev.md` says no assembler is installed – sjasmplus is available under `tetris/tools/` (the `specdev` agent uses it).
+
+## Environment & Tooling
+
+- Before claiming a tool/service is unavailable (e.g., AWS, cloud CLIs), check whether the relevant CLI is installed and authenticated via Bash first.
+
+## Shell Commands
+
+- When writing Bash or PowerShell commands with quotes/special characters, verify shell escaping and prefer file-based or heredoc inputs for complex queries to avoid rerun failures.
+
+## Setup & Integrations
+
+- When setting up third-party integrations (MCP servers, API tools), read the README/setup docs fully first and confirm OS-level prerequisites (e.g., Windows Developer Mode) before attempting wrapper workarounds.
+
+## Caching & Side Effects
+
+- When editing code that affects caching (e.g., cache keys derived from descriptions/storyboards), warn the user that regeneration or re-processing may be triggered.

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecDev · Workbench (Cycles prototype)</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
+  .rail { background: var(--rail); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .brand { font: 700 14px var(--grotesk); display: flex; gap: 10px; align-items: center; padding: 0 4px; }
+  .newProject { border: 1px dashed #3a3c42; color: var(--dim); text-align: left; }
+  .projects { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  .proj { display: flex; gap: 9px; align-items: center; padding: 4px; border-radius: 7px; cursor: default; }
+  .proj:hover { background: var(--panel); } .proj.current { background: var(--raised); }
+  .proj .th { width: 40px; flex: none; border-radius: 5px; overflow: hidden; }
+  .proj.current .th { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .proj .lb { min-width: 0; display: grid; }
+  .proj .lb b { font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proj .lb small { color: var(--faint); font-size: 11px; display: flex; gap: 6px; align-items: center; }
+  .proj .lb small .cyc { color: var(--muted); font-size: 10.5px; gap: 4px; } .proj .lb small .cyc::before { width: 7px; height: 7px; }
+  .railFoot { margin-top: auto; font-size: 11.5px; color: var(--muted); padding: 8px 4px 0; border-top: 1px solid var(--line); display: grid; gap: 3px; }
+
+  .main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+  .top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 16px; } .top .spacer { flex: 1; }
+  .status { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--dim); }
+  .status i { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+  .status.working i { background: var(--zx-yellow); animation: pulse 1s infinite; }
+  .panes { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(360px, 1.05fr) 300px; min-height: 0; }
+  .pane { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .pane:last-child { border-right: 0; }
+  .paneHead { padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+
+  /* agent */
+  .feed { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .you { align-self: flex-end; background: var(--bubble); border-radius: 12px 12px 3px 12px; padding: 8px 12px; max-width: 85%; }
+  .reqfoot { align-self: flex-end; font-size: 11px; color: var(--faint); margin-top: -6px; display: flex; gap: 8px; }
+  .done { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .say { color: var(--text-2); }
+  .steps { display: flex; flex-direction: column; gap: 3px; }
+  .step { display: grid; grid-template-columns: 8px 1fr auto; gap: 9px; align-items: center; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; background: var(--panel); }
+  .step i { width: 8px; height: 8px; border-radius: 2px; }
+  .step .c { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .step.coder { margin-left: 16px; }
+  .step.new { animation: fadein .4s; } @keyframes fadein { from { opacity: 0; transform: translateY(4px); } }
+  .meter { border: 1px solid var(--line-2); background: var(--panel); border-radius: 9px; padding: 9px 11px; display: grid; gap: 6px; }
+  .meter .row { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; }
+  .meter .bar { height: 4px; background: var(--chip); border-radius: 2px; overflow: hidden; }
+  .meter .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .meter.paused { border-color: #6a5410; background: #1d1808; }
+  .meter.refund { border-color: #2a4a36; background: #0f1d15; }
+  .ask { display: grid; gap: 8px; }
+  .ask p { margin: 0; font-size: 13px; }
+  .ask .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .composer { border-top: 1px solid var(--line); padding: 12px 14px; display: grid; gap: 8px; }
+  .composer textarea { width: 100%; resize: none; height: 64px; font-size: 13.5px; }
+  .estimate { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); min-height: 22px; flex-wrap: wrap; }
+  .estimate .tag { text-transform: none; letter-spacing: 0; font-size: 11.5px; }
+  .composer .bottom { display: flex; align-items: center; gap: 8px; }
+  .composer .bottom .spacer { flex: 1; }
+  .composer select { font-size: 12px; padding: 4px 6px; }
+
+  /* spectrum */
+  .screenWrap { padding: 14px; }
+  .runs { padding: 0 14px 14px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .run { font-size: 11px; color: var(--faint); display: grid; gap: 4px; }
+  .run .cyc { color: var(--muted); font-size: 10.5px; }
+  .run canvas { border-radius: 3px; opacity: .85; }
+
+  /* project panel */
+  .side { padding: 14px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .big { font: 700 30px var(--grotesk); display: flex; align-items: baseline; gap: 8px; }
+  .big small { font: 12px var(--sans); color: var(--muted); }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; }
+  .facts span:nth-child(odd) { color: var(--muted); }
+  .recent { display: grid; gap: 4px; font-size: 12px; }
+  .recent div { display: flex; justify-content: space-between; gap: 8px; } .recent div span:first-child { color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="logo"><i></i><i></i><i></i><i></i></span>SpecDev</div>
+    <button class="newProject">+ New project</button>
+    <div class="projects" id="projects"></div>
+    <div class="railFoot">
+      <span>12 programs · <span class="num">6,302</span> cycles invested</span>
+      <a href="wallet.html">Wallet &amp; history →</a>
+    </div>
+  </aside>
+
+  <section class="main">
+    <header class="top">
+      <h1>Blackjack</h1>
+      <span class="status working" id="status"><i></i><span>Working</span></span>
+      <span class="spacer"></span>
+      <a class="pill" href="wallet.html" id="balance" title="Your balance. Click for your wallet."></a>
+    </header>
+    <div class="panes">
+      <!-- the agent -->
+      <div class="pane">
+        <div class="paneHead">Agent</div>
+        <div class="feed" id="feed">
+          <div class="you">show the dealer's hidden card face down</div>
+          <div class="reqfoot"><span>13:50</span><span class="cyc">38 cycles</span></div>
+          <div class="say">Done: the dealer's second card is now dealt face down (blue back with cyan stripes) and turned over when you stand. I ran it and checked a whole hand.</div>
+          <div class="you">split pairs into two hands</div>
+          <div id="live"></div>
+        </div>
+        <div class="composer">
+          <textarea id="ask" placeholder="Ask for a change, e.g. 'add a score that carries over between hands'"></textarea>
+          <div class="estimate" id="estimate"><span class="faint">Type a request to see what it usually costs.</span></div>
+          <div class="bottom">
+            <label class="faint" style="font-size:12px">Stop and ask me after
+              <select id="cap"><option>200</option><option selected>500</option><option>1,000</option><option>no limit</option></select> cycles</label>
+            <span class="spacer"></span>
+            <button class="primary" id="send">Send</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- the Spectrum -->
+      <div class="pane">
+        <div class="paneHead">Spectrum <span style="flex:1"></span><span class="faint" style="text-transform:none;letter-spacing:0">blackjack.bas · 128K</span></div>
+        <div class="screenWrap" id="screen"></div>
+        <div class="paneHead">Runs this session</div>
+        <div class="runs" id="runs" style="padding-top:12px"></div>
+      </div>
+
+      <!-- this project -->
+      <div class="pane">
+        <div class="paneHead">This project</div>
+        <div class="side">
+          <div>
+            <div class="big"><span class="cyc" id="projTotal">1,840</span><small>cycles</small></div>
+            <div class="muted" style="font-size:12.5px">Built in <b id="projSteps">9</b> steps · <span class="tag work">Epic</span></div>
+          </div>
+          <div>
+            <h3 style="margin-bottom:8px">Where the cycles went</h3>
+            <div id="split"></div>
+          </div>
+          <div class="facts">
+            <span>Size</span><span>Epic (1,500+). Most games take 500–1,500</span>
+            <span>Typical change here</span><span class="num">30–60 cycles</span>
+            <span>Refunded</span><span class="num">140 cycles (1 step)</span>
+            <span>Shared</span><span>played 64 times · 3 remixes</span>
+          </div>
+          <div>
+            <h3 style="margin-bottom:6px">Recent steps</h3>
+            <div class="recent" id="recent"></div>
+          </div>
+          <a href="project.html" style="font-size:12.5px">See the whole build timeline →</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script src="assets/data.js"></script>
+<script>
+let balance = WALLET.balance + 32;  // before the running request
+const states = { working: "Working", cap: "Paused at the cap", done: "Finished", failed: "Failed, refunded", low: "Low balance" };
+const bar = protoBar("workbench.html", "State: " + Object.entries(states).map(([k, v]) => `<button data-state="${k}">${v}</button>`).join(""));
+
+// rail
+document.getElementById("projects").innerHTML = "";
+PROJECTS.forEach(p => {
+  const row = document.createElement("div"); row.className = "proj" + (p.current ? " current" : "");
+  const th = document.createElement("div"); th.className = "th"; th.appendChild(zx(p.screen, p.screen === "blackjack" ? 3 : 1, false));
+  row.appendChild(th);
+  row.insertAdjacentHTML("beforeend", `<div class="lb"><b>${p.name}</b><small><span class="cyc">${fmt(p.cycles)}</span>· ${p.updated}</small></div>`);
+  row.title = `${p.name}: built with ${fmt(p.cycles)} cycles in ${p.steps} steps (${sizeClass(p.cycles)})`;
+  document.getElementById("projects").appendChild(row);
+});
+
+// screen & runs
+document.getElementById("screen").appendChild(zx("blackjack", 3));
+const runs = [[2, 9], [2, 6], [3, 4], [3, 3]];
+runs.forEach(([st, c], i) => { const d = document.createElement("div"); d.className = "run"; d.appendChild(zx("blackjack", st, false)); d.insertAdjacentHTML("beforeend", `<span>Run ${i + 1} <span class="cyc">${c}</span></span>`); document.getElementById("runs").appendChild(d); });
+
+// side
+const P = PROJECTS[0];
+document.getElementById("split").innerHTML = splitBar(P.split) + `<div style="height:8px"></div>` + splitLegend(P.split);
+document.getElementById("recent").innerHTML = TIMELINE.slice(-5).reverse().map(t => `<div><span>${t.req}</span><span class="cyc">${t.outcome === "refund" ? "0 (refunded)" : t.outcome === "running" ? "…" : fmt(t.cycles)}</span></div>`).join("");
+
+function showBalance(n, low) {
+  const b = document.getElementById("balance");
+  b.className = "pill" + (low ? " low" : "");
+  b.innerHTML = `<span class="cyc">${fmt(n)}</span><span class="sub">cycles · about ${Math.max(0, Math.floor(n / WALLET.medianRequest))} requests</span>` + (low ? `<span class="tag warn">top up</span>` : "");
+}
+
+// the running request: steps arrive, the meter climbs
+const STEPS = [
+  ["s1", "Lead · reading blackjack.bas", 3], ["s1", "Lead · briefing the coder", 2],
+  ["s1", "Coder · planning the split hands", 4, 1], ["s1", "Coder · editing lines 400–560", 6, 1],
+  ["s2", "Coder · running on the Spectrum", 4, 1], ["s2", "Coder · screenshot", 1, 1], ["s3", "Coder · reading the error report (2 Variable not found, 520:1)", 3, 1],
+  ["s1", "Coder · fixing h2 initialisation", 5, 1], ["s2", "Coder · running on the Spectrum", 4, 1], ["s2", "Coder · pressing keys: P, H, S", 3, 1],
+];
+let timer, spent = 0, cap = 500;
+function meterHTML(cls, title, body) { return `<div class="meter ${cls}">${title}${body || ""}</div>`; }
+const feedEnd = () => { const f = document.getElementById("feed"); f.scrollTop = f.scrollHeight; };
+function render(state) {
+  setTimeout(feedEnd, 0);
+  clearInterval(timer);
+  bar.querySelectorAll("[data-state]").forEach(b => b.classList.toggle("on", b.dataset.state === state));
+  const live = document.getElementById("live"), status = document.getElementById("status");
+  status.className = "status" + (state === "working" || state === "cap" ? " working" : "");
+  status.querySelector("span").textContent = state === "cap" ? "Paused" : state === "working" ? "Working" : "Ready";
+  const steps = n => `<div class="steps">${STEPS.slice(0, n).map(s => `<div class="step ${s[3] ? "coder" : ""}"><i style="background:var(--${s[0]})"></i><span>${s[1]}</span><span class="c">+${s[2]}</span></div>`).join("")}</div>`;
+  const meterRow = (n, c) => `<div class="row"><span>${n}</span><span class="cyc">${fmt(c)}<span class="faint" style="font-family:var(--sans)">&nbsp;of ${fmt(cap)} before I ask</span></span></div><div class="bar"><i style="width:${Math.min(100, c / cap * 100)}%"></i></div>`;
+  showBalance(balance, false);
+  if (state === "working") {
+    let n = 0; spent = 0;
+    live.innerHTML = meterHTML("", meterRow("Working on it…", 0)) + `<div id="stepsLive"></div>`;
+    timer = setInterval(() => {
+      if (n >= STEPS.length) { n = 4; }
+      spent += STEPS[n][2]; n++;
+      live.querySelector(".meter").innerHTML = meterRow("Working on it…", spent);
+      live.querySelector("#stepsLive").innerHTML = steps(n); live.querySelector("#stepsLive .step:last-child").classList.add("new");
+      showBalance(balance - spent, false); feedEnd();
+    }, 900);
+  } else if (state === "cap") {
+    spent = cap;
+    live.innerHTML = steps(STEPS.length) + meterHTML("paused", meterRow("Paused", cap),
+      `<div class="ask"><p><b>This is taking longer than usual.</b> Split hands usually take 90–320 cycles; this has used 500. The coder has the second hand dealing correctly but is still working on doubling down after a split.</p>
+       <div class="btns"><button class="primary">Carry on, up to 500 more</button><button>Carry on, up to 200 more</button><button class="text">Stop here and keep what works</button></div>
+       <span class="faint" style="font-size:11.5px">Nothing more is spent until you choose. You have ${fmt(balance - cap)} cycles left.</span></div>`);
+    showBalance(balance - cap, false);
+  } else if (state === "done") {
+    live.innerHTML = steps(STEPS.length) + `<div class="say">Done: when your first two cards are a pair you can press <b>P</b> to split them into two hands, each played in turn with its own bet. Tested by playing a split pair of 8s through to the end.</div>` +
+      `<div class="done"><span class="tag good">finished</span><span class="cyc">32 cycles</span><span class="faint">· usual for a new feature: 90–320</span></div>`;
+    showBalance(balance - 32, false);
+  } else if (state === "failed") {
+    live.innerHTML = steps(6) + meterHTML("refund", `<div class="row"><span><span class="tag good">refunded</span> &nbsp;The emulator stopped responding, so nothing was changed.</span><span class="cyc">+18</span></div><span class="faint" style="font-size:11.5px">Requests that fail before doing anything useful are refunded in full. Send it again whenever you like.</span>`);
+    showBalance(balance, false);
+  } else if (state === "low") {
+    balance = 74; live.innerHTML = `<div class="meter paused"><div class="ask"><p><b>You have 74 cycles left.</b> That's enough for a small change or two, but a new feature like this usually takes 90–320.</p>
+      <div class="btns"><a class="pill" href="wallet.html" style="background:var(--accent);color:#111;border-color:var(--accent)"><b>Get a C30 tape · $10 · 1,000 cycles</b></a><button>Send anyway (stop at 74)</button></div>
+      <span class="faint" style="font-size:11.5px">Your free daily refill brings you back up to 30 at midnight.</span></div></div>`;
+    showBalance(74, true); balance = WALLET.balance + 32; return;
+  }
+}
+bar.querySelectorAll("[data-state]").forEach(b => b.onclick = () => render(b.dataset.state));
+render(states[location.hash.slice(1)] ? location.hash.slice(1) : "working");
+
+// the estimate before sending
+const ask = document.getElementById("ask"), est = document.getElementById("estimate");
+ask.addEventListener("input", () => {
+  const e = estimate(ask.value);
+  est.innerHTML = e ? `<span class="tag work">${e.label}</span><span>usually <b class="num">${e.lo}–${fmt(e.hi)}</b> cycles</span><span class="faint">· in this project, ${e.lo < 60 ? "30–60" : "90–320"} · you have ${fmt(balance)}</span>`
+                    : `<span class="faint">Type a request to see what it usually costs.</span>`;
+});
+document.getElementById("cap").onchange = e => { cap = parseInt(e.target.value.replace(",", "")) || 99999; };
+</script>
+</body>
+</html>

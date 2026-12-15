@@ -1,0 +1,335 @@
+"""Cycles: what people spend on the workbench, priced from the tokens the models use.
+
+Three layers (CREDITS.md has the reasoning):
+
+* the cost: tokens by model and kind, as each request reports them (agent._usage). Kept in log.jsonl;
+  never shown to the people using the workbench.
+* the price: a rate card (rates.json) that says how many cycles a million tokens of each kind cost,
+  for each class of model (quick, standard, deep, frontier: matched from the model id). Cards are
+  versioned and every charge records the version it was priced with. A card is worked out from the
+  vendor's prices x the markup / what a cycle is worth (a cent), so changing models or prices is
+  a new card, not a change in what a cycle is.
+* the wallet: each person's ledger.jsonl of grants (welcome, daily, bought packs, rewards, carried
+  over from the old dollar budgets, admin grants), charges and refunds. A grant may expire; spending
+  takes from the grant that expires soonest first, so bought cycles (which never do) go last.
+  Requests hold cycles while they run (at most the per-request limit) and are charged when they
+  finish: never more than was held, so there is no overdraft.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import math
+import os
+import threading
+import time
+import uuid
+from pathlib import Path
+
+RATES = Path(__file__).resolve().parent / "rates.json"
+TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
+DAY = 86400
+
+WELCOME = int(os.environ.get("SPECDEV_WELCOME_CYCLES", "300"))       # a new person's first grant (30 days)
+DAILY = int(os.environ.get("SPECDEV_DAILY_CYCLES", "30"))            # free each day, gone at the end of it
+REQUEST_LIMIT = int(os.environ.get("SPECDEV_REQUEST_LIMIT", "500"))  # a request pauses when it has used this many
+FREE_DAYS = 30                                                       # how long welcome and reward grants last
+
+# Cassette lengths: what a person can buy. The price is in dollars; the bigger packs carry a bonus.
+PACKS = {
+    "C15": {"cycles": 500, "price": 5, "label": "C15", "note": "a few small programs"},
+    "C30": {"cycles": 1000, "price": 10, "label": "C30", "note": "a game, with room to polish it"},
+    "C60": {"cycles": 2100, "price": 20, "label": "C60", "note": "two games (+5%)"},
+    "C90": {"cycles": 4400, "price": 40, "label": "C90", "note": "four or five games (+10%)"},
+}
+CARD_FEE = (0.029, 0.30)        # what a card payment costs: a share and a fixed part (for the admin's margins)
+
+# Roughly what each kind of request costs, for the estimate shown before sending (cycles, low-high).
+BANDS = {
+    "tweak": (5, 60, "a small change"),
+    "fix": (30, 200, "a fix"),
+    "feature": (90, 320, "something new in the program"),
+    "program": (300, 1200, "a new program"),
+    "picture": (150, 700, "a picture"),
+}
+
+# Where a request's cycles went, by the tools it used.
+SPENT_ON = {"Write": "writing", "Edit": "writing", "run_program": "testing", "read_screen": "testing",
+            "screenshot": "testing", "press_keys": "testing", "type_text": "testing",
+            "debug_program": "debugging", "assemble": "assembling"}
+SIZES = ((100, "Sketch"), (500, "Program"), (1500, "Game"), (math.inf, "Epic"))
+
+
+def size_of(cycles: float) -> str:
+    """A project's size class by the cycles spent on it."""
+    return next(name for top, name in SIZES if cycles < top)
+
+
+def spent_on(tools: list[str], cycles: float) -> dict[str, float]:
+    """Share a request's cycles out over what it did, by its tool calls; without any, it was thinking."""
+    counted = [SPENT_ON.get(t, "thinking") for t in tools] or ["thinking"]
+    return {kind: round(cycles * counted.count(kind) / len(counted), 2) for kind in sorted(set(counted))}
+
+
+class RateCard:
+    """One version of the price list: cycles per million tokens, by class of model and kind of token."""
+
+    def __init__(self, data: dict) -> None:
+        self.data = data
+        self.version = data["version"]
+        self.classes = data["classes"]
+        self.cycle_usd = float(data.get("cycle_usd", 0.01))
+        self.markup = float(data.get("markup", 3.0))
+        self.floor = float(data.get("floor", 2.2))
+        self.minimum = int(data.get("minimum_charge", 1))
+        self.default = data.get("default") or max(self.classes, key=lambda c: self.classes[c]["cycles"]["output"])
+
+    @classmethod
+    def load(cls, path: Path = RATES) -> RateCard:
+        return cls(json.loads(path.read_text(encoding="utf-8")))
+
+    def class_of(self, model: str) -> str:
+        """The class a model id is priced in. An id no class names is priced as the dearest default,
+        so a new model is never sold below cost before a card for it is published."""
+        name = model.lower()
+        for key, spec in self.classes.items():
+            if any(fnmatch.fnmatch(name, f"*{pattern}*") for pattern in spec.get("match", [])):
+                return key
+        return self.default
+
+    def cycles(self, models: dict[str, dict]) -> float:
+        """The exact price of some usage, {model id: {token kind: count}}; not rounded."""
+        total = 0.0
+        for model, used in models.items():
+            rates = self.classes[self.class_of(model)]["cycles"]
+            total += sum(float(used.get(kind) or 0) * rates[kind] for kind in TOKEN_KINDS) / 1e6
+        return total
+
+    def vendor_usd(self, models: dict[str, dict]) -> float:
+        """What the same usage costs us at the vendor prices on the card."""
+        total = 0.0
+        for model, used in models.items():
+            rates = self.classes[self.class_of(model)]["vendor"]
+            total += sum(float(used.get(kind) or 0) * rates[kind] for kind in TOKEN_KINDS) / 1e6
+        return total
+
+    def charge(self, models: dict[str, dict]) -> int:
+        """What a finished request is charged: whole cycles, rounded up, with the minimum charge."""
+        exact = self.cycles(models)
+        return max(self.minimum, math.ceil(exact - 1e-9)) if exact > 0 else 0
+
+    def check(self) -> list[str]:
+        """Problems with the card: a class whose cycles do not keep the floor markup over its vendor price."""
+        out = []
+        for key, spec in self.classes.items():
+            for kind in TOKEN_KINDS:
+                vendor, cycles = spec["vendor"][kind], spec["cycles"][kind]
+                if vendor and cycles * self.cycle_usd / vendor < self.floor - 1e-9:
+                    out.append(f"{key} {kind}: {cycles} cycles is a markup of {cycles * self.cycle_usd / vendor:.2f}, "
+                               f"below the floor of {self.floor}")
+        return out
+
+
+_card: RateCard | None = None
+
+
+def card() -> RateCard:
+    global _card
+    if _card is None:
+        _card = RateCard.load()
+    return _card
+
+
+def stamp(t: float | None = None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if t is None else t))
+
+
+class Wallet:
+    """One person's cycles: their ledger.jsonl, read into grants with what is left of each.
+
+    Holds (cycles set aside for requests at work) live only in memory: a restart lets them go,
+    and the requests they were for stop with it.
+    """
+
+    _locks: dict[str, threading.RLock] = {}
+    _holds: dict[str, dict[str, int]] = {}
+    _shared = threading.Lock()
+
+    def __init__(self, home: Path, *, carried_usd: float | None = None, now=time.time) -> None:
+        self.home = home
+        self.path = home / "ledger.jsonl"
+        self.now = now
+        with Wallet._shared:
+            self.lock = Wallet._locks.setdefault(str(home), threading.RLock())
+            self.holds = Wallet._holds.setdefault(str(home), {})
+        with self.lock:
+            if not self.path.exists():
+                self._open(carried_usd)
+
+    # -- the ledger -----------------------------------------------------------------
+
+    def _write(self, entry: dict) -> dict:
+        entry = {"at": stamp(self.now()), **entry}
+        self.home.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as ledger:
+            ledger.write(json.dumps(entry) + "\n")
+        return entry
+
+    def entries(self) -> list[dict]:
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass                        # a line cut short by a crash
+        return out
+
+    def _open(self, carried_usd: float | None) -> None:
+        """A first ledger: the welcome grant, or what was left of the old dollar budget, carried over.
+
+        Dollars of the old budget were what requests cost us, so they carry over at what that
+        cost now sells for (the markup), keeping what a person can do with them the same.
+        """
+        if carried_usd is None:
+            self.grant(WELCOME, "welcome", days=FREE_DAYS, note="Welcome")
+        elif carried_usd > 0:
+            cycles = round(carried_usd * card().markup / card().cycle_usd)
+            self.grant(cycles, "carried", note=f"Carried over from your ${carried_usd:.2f} budget")
+        else:
+            self._write({"kind": "opened"})
+
+    def grants(self) -> list[dict]:
+        """Every grant with what is left of it (``left``) after the charges and refunds drawn on it."""
+        grants: dict[str, dict] = {}
+        for entry in self.entries():
+            kind = entry.get("kind")
+            if kind == "grant":
+                grants[entry["id"]] = {**entry, "left": entry["cycles"]}
+            elif kind in ("charge", "refund"):
+                sign = -1 if kind == "charge" else 1
+                for gid, n in (entry.get("draws") or {}).items():
+                    if gid in grants:
+                        grants[gid]["left"] += sign * n
+        return list(grants.values())
+
+    def _usable(self, grants: list[dict]) -> list[dict]:
+        """The grants that can still be spent, soonest to expire first (those that never do, last)."""
+        now = self.now()
+        live = [g for g in grants if g["left"] > 0 and (g.get("expires") is None or g["expires"] > now)]
+        return sorted(live, key=lambda g: (g.get("expires") is None, g.get("expires") or 0, g["at"]))
+
+    def balance(self) -> int:
+        with self.lock:
+            return sum(g["left"] for g in self._usable(self.grants()))
+
+    def available(self) -> int:
+        """The balance less what requests at work are holding."""
+        with self.lock:
+            return self.balance() - sum(self.holds.values())
+
+    # -- grants ---------------------------------------------------------------------
+
+    def grant(self, cycles: int, source: str, *, days: float | None = None, note: str = "", **extra) -> dict:
+        """Add cycles: a pack bought (``source`` "pack"), a reward, a welcome, an admin's grant..."""
+        cycles = int(cycles)
+        if cycles <= 0:
+            raise ValueError("A grant must be at least one cycle.")
+        with self.lock:
+            expires = self.now() + days * DAY if days else None
+            return self._write({"kind": "grant", "id": uuid.uuid4().hex[:12], "source": source, "cycles": cycles,
+                                "expires": expires, "note": note, **extra})
+
+    def daily(self) -> dict | None:
+        """Today's free cycles, once a day (UTC), lasting until the day ends. Not saved up: unused, they go."""
+        if DAILY <= 0:
+            return None
+        now = self.now()
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        with self.lock:
+            if any(g.get("source") == "daily" and g.get("day") == day for g in self.grants()):
+                return None
+            end = (int(now // DAY) + 1) * DAY
+            return self.grant(DAILY, "daily", days=(end - now) / DAY, note="Today's free cycles", day=day)
+
+    def buy(self, pack: str) -> dict:
+        """Add a pack's cycles. This is where a real service takes the payment first (and only then grants)."""
+        spec = PACKS[pack]
+        return self.grant(spec["cycles"], "pack", note=f"{spec['label']} pack", pack=pack, price=spec["price"])
+
+    # -- requests -------------------------------------------------------------------
+
+    def hold(self, key: str, limit: int = REQUEST_LIMIT) -> int:
+        """Set cycles aside for a request about to start: the limit, or as many as there are. 0 = none to hold."""
+        with self.lock:
+            self.holds.pop(key, None)
+            amount = max(0, min(int(limit), self.available()))
+            if amount:
+                self.holds[key] = amount
+            return amount
+
+    def release(self, key: str) -> None:
+        with self.lock:
+            self.holds.pop(key, None)
+
+    def settle(self, key: str, cycles: int, entry: dict) -> dict:
+        """Charge a finished request (at most what was held for it) and let the hold go.
+
+        ``entry`` describes it (request, project, card, tokens...) and is kept with the charge.
+        """
+        with self.lock:
+            held = self.holds.pop(key, None)
+            wanted = max(0, int(cycles))
+            charged = min(wanted, held if held is not None else self.available())
+            draws, left = {}, charged
+            for g in self._usable(self.grants()):
+                if left <= 0:
+                    break
+                take = min(left, g["left"])
+                draws[g["id"]] = take
+                left -= take
+            charged -= left                 # the grants ran short (a hold was lost): charge what there was
+            return self._write({"kind": "charge", "id": uuid.uuid4().hex[:12], "cycles": charged,
+                                "priced": wanted, "draws": draws, **entry})
+
+    def refund(self, charge_id: str, *, share: float = 1.0, why: str = "") -> dict | None:
+        """Give back a share of a charge, to the grants it was drawn from."""
+        with self.lock:
+            entries = self.entries()
+            charge = next((e for e in entries if e.get("kind") == "charge" and e.get("id") == charge_id), None)
+            if charge is None or any(e.get("kind") == "refund" and e.get("of") == charge_id for e in entries):
+                return None
+            back = {gid: math.floor(n * share) for gid, n in charge.get("draws", {}).items()}
+            back = {gid: n for gid, n in back.items() if n > 0}
+            if not back:
+                return None
+            return self._write({"kind": "refund", "of": charge_id, "cycles": sum(back.values()), "draws": back,
+                                "why": why, "project": charge.get("project")})
+
+    # -- what the page and the admin see ------------------------------------------------
+
+    def summary(self) -> dict:
+        """The person's view: balance, what is held, what is free and when it goes, the packs."""
+        with self.lock:
+            usable = self._usable(self.grants())
+            balance = sum(g["left"] for g in usable)
+            bought = sum(g["left"] for g in usable if g.get("expires") is None)
+            soonest = next((g for g in usable if g.get("expires") is not None), None)
+            held = sum(self.holds.values())
+            return {"balance": balance, "available": balance - held, "held": held, "bought": bought,
+                    "free": balance - bought,
+                    "expiring": {"cycles": soonest["left"], "at": soonest["expires"], "source": soonest["source"]}
+                    if soonest else None,
+                    "limit": REQUEST_LIMIT, "daily": DAILY,
+                    "packs": [{"id": k, **v} for k, v in PACKS.items()]}
+
+    def history(self, count: int = 100) -> list[dict]:
+        """The ledger, newest first, as the wallet page lists it."""
+        return [{k: v for k, v in e.items() if k not in ("draws", "models", "tokens")}
+                for e in self.entries()[-count:]][::-1]

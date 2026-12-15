@@ -279,8 +279,22 @@ class Session:
                  events: list[dict] | None = None, resume: str | None = None,
                  memory: Memory | None = None,
                  on_result: Callable[[str, str], dict | None] | None = None,
-                 projects: Any = None, on_idle: Callable[[], None] | None = None) -> None:
+                 projects: Any = None, on_idle: Callable[[], None] | None = None,
+                 price: Callable[[dict], float] | None = None,
+                 limit: Callable[[], int | None] | None = None) -> None:
         self.bench = bench
+        # Cycles (see credits.py): ``price`` gives the cycles some usage costs, {model: {kind: tokens}};
+        # ``limit`` is asked as each request starts how many it may use (None: no limit). The request
+        # is paused when it reaches them.
+        self._price, self._limit = price, limit
+        self.spent = 0.0                    # cycles the current request has used so far, as it goes
+        self.limit: int | None = None
+        self._paused = False
+        self._metered: dict[str, tuple[str, dict]] = {}   # this request's model calls: id -> (model, usage)
+        # The SDK's totals in a ResultMessage run on for as long as the agent process does (they are not
+        # each request's own): what they were at the end of the last request, to take away.
+        self._seen_models: dict[str, dict] = {}
+        self._seen_cost = 0.0
         self.memory = memory
         self.projects = projects            # for the project tools (see make_tools)
         self._on_idle = on_idle             # called on the agent thread when a request has finished
@@ -339,8 +353,10 @@ class Session:
         with self._lock:
             start = after if generation == self.generation else 0
             live = [{**block, "text": block["text"][-LIVE_TAIL:]} for _, block in sorted(self._live.items())]
+            meter = {"cycles": round(self.spent), "limit": self.limit} if self.running and self._price else None
             return {"generation": self.generation, "events": self.events[start:], "running": self.running,
-                    "started": self.started, "busy": self.bench.busy, "live": live, "version": self.version}
+                    "started": self.started, "busy": self.bench.busy, "live": live, "version": self.version,
+                    "meter": meter}
 
     def send(self, text: str, *, shown: str | None = None, **extra: Any) -> None:
         """Ask the agent for something. ``shown`` is what the page shows when it differs from what the agent is told."""
@@ -438,6 +454,7 @@ class Session:
 
     async def _drop_client(self) -> None:
         client, self._client = self._client, None
+        self._seen_models, self._seen_cost = {}, 0.0     # a new agent process counts from nothing
         if client is not None:
             try:
                 await client.disconnect()
@@ -461,6 +478,10 @@ class Session:
             self._set_running(True)
             self._tools, self._answered = [], False
             self._calls = {"lead": set(), "coder": set()}   # the model's replies this request (one per call)
+            self._metered, self._paused = {}, False
+            with self._lock:
+                self.spent = 0.0
+                self.limit = self._limit() if self._limit else None
             try:
                 for attempt in (1, 2):
                     self._retry = False
@@ -528,6 +549,7 @@ class Session:
             self._answered = True
             by = {"within": message.parent_tool_use_id} if message.parent_tool_use_id else {}
             self._calls["coder" if by else "lead"].add(message.message_id or id(message))
+            self._meter(message)
             for block in message.content:
                 if not by:                  # the reply being written is the lead's; the coder's arrive whole
                     self._finished("text" if isinstance(block, TextBlock) else
@@ -552,16 +574,63 @@ class Session:
                 self._retry = True          # see _main: try once more without the saved session
                 return
             self._resume = message.session_id or self._resume
-            if self._on_done:
-                self._on_done({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "request": self._request,
-                               "seconds": round(message.duration_ms / 1000, 1), "turns": message.num_turns,
-                               "tools": self._tools, "cost": message.total_cost_usd or 0,
-                               "session": self._resume,
-                               "failed": bool(message.is_error), **_usage(message),
-                               "calls": {who: len(ids) for who, ids in self._calls.items()}})
+            used = self._own_usage(message)
+            cycles = self._price(used.get("models") or {}) if self._price else None
+            record = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "request": self._request,
+                      "seconds": round(message.duration_ms / 1000, 1), "turns": message.num_turns,
+                      "tools": self._tools, "session": self._resume,
+                      "failed": bool(message.is_error) and not self._paused, **used,
+                      "calls": {who: len(ids) for who, ids in self._calls.items()}}
+            if self._paused:
+                record["paused"] = True
+            charged = self._on_done(record) if self._on_done else None
+            shown = charged if isinstance(charged, (int, float)) else cycles
             self.emit("done", seconds=round(message.duration_ms / 1000, 1), turns=message.num_turns,
-                      cost=message.total_cost_usd, error=message.is_error,
-                      text=(message.result or "") if message.is_error else "")
+                      cycles=round(shown) if shown is not None else None, paused=self._paused,
+                      error=message.is_error and not self._paused,
+                      text=(message.result or "") if message.is_error and not self._paused else "")
+
+    def _meter(self, message: AssistantMessage) -> None:
+        """Count a model call's tokens as they come, and pause the request at its limit."""
+        if not self._price or not isinstance(message.usage, dict):
+            return
+        key = message.message_id or str(id(message))
+        self._metered[key] = (message.model or "", message.usage)       # a call's later messages repeat its usage
+        models: dict[str, dict] = {}
+        for model, usage in self._metered.values():
+            into = models.setdefault(model, {})
+            for long, short in TOKEN_KINDS.items():
+                into[short] = into.get(short, 0) + int(usage.get(long) or 0)
+        with self._lock:
+            self.spent = self._price(models)
+            self._bump()
+        if self.limit is not None and self.spent >= self.limit and not self._paused and self._client is not None:
+            self._paused = True
+            self.emit("paused", cycles=round(self.spent), limit=self.limit)
+            self.bench.cancel()
+            asyncio.ensure_future(self._client.interrupt())
+
+    def _own_usage(self, message: ResultMessage) -> dict:
+        """This request's own usage and cost: the message's running totals less those at the last request's end."""
+        totals = _usage(message)
+        now = totals.get("models") or {}
+        before, cost_before = self._seen_models, self._seen_cost
+        self._seen_models, self._seen_cost = now, float(message.total_cost_usd or 0)
+        keys = ("cost", *MODEL_TOKEN_KINDS.values())
+        if any(now.get(m, {}).get(k, 0) < spent.get(k, 0) for m, spent in before.items() for k in keys):
+            before, cost_before = {}, 0.0           # the totals started again: they are this request's alone
+        models = {}
+        for model, spent in now.items():
+            was = before.get(model, {})
+            own = {k: round(spent.get(k, 0) - was.get(k, 0), 5) if k == "cost" else spent.get(k, 0) - was.get(k, 0)
+                   for k in keys}
+            if any(own[k] for k in MODEL_TOKEN_KINDS.values()):
+                models[model] = own
+        out: dict[str, Any] = {"cost": round(max(0.0, float(message.total_cost_usd or 0) - cost_before), 5)}
+        if models:
+            out["models"] = models
+            out["tokens"] = {kind: sum(m[kind] for m in models.values()) for kind in MODEL_TOKEN_KINDS.values()}
+        return out
 
 
 TOKEN_KINDS = {"input_tokens": "input", "cache_read_input_tokens": "cache_read",

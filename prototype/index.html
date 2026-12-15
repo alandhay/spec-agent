@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cycles · prototype overview</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 60px; display: grid; gap: 22px; }
+  .intro h1 { font-size: 34px; display: flex; align-items: center; gap: 14px; }
+  .intro p { color: var(--dim); max-width: 760px; font-size: 15px; }
+  .screens { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .screens a { text-decoration: none; color: var(--text); }
+  .screens .card { display: grid; gap: 8px; height: 100%; align-content: start; }
+  .screens .card .tag { justify-self: start; }
+  .screens .card:hover { border-color: var(--muted); }
+  .screens .card p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; align-items: stretch; }
+  .flow > div { padding: 14px 16px; border: 1px solid var(--line); background: var(--panel); }
+  .flow > div:first-child { border-radius: 10px 0 0 10px; } .flow > div:last-child { border-radius: 0 10px 10px 0; }
+  .flow h3 { margin-bottom: 6px; } .flow p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .flow .who { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--faint); margin-bottom: 6px; }
+  .calc { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: center; font-size: 13px; }
+  .calc .eq { color: var(--faint); }
+  .calc input { width: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="intro">
+    <h1><span class="logo"><i></i><i></i><i></i><i></i></span>Cycles</h1>
+    <p>A mockup of SpecDev's own unit of work. People buy and spend <b>cycles</b>; what the model vendor charges stays behind the rate card, where the markup lives. The proposal is in <code>specdev/CREDITS.md</code>. Everything here is static, with sample data, and nothing is saved.</p>
+  </div>
+
+  <div class="flow">
+    <div><div class="who">Hidden · your costs</div><h3>Tokens by model and kind</h3><p>Already recorded for every request in <code>log.jsonl</code>: input, output, cache read, cache write, for each model, the coder's included.</p></div>
+    <div><div class="who">Yours · the rate card</div><h3>Cycles per million tokens</h3><p>One price per <i>class</i> (Quick, Standard, Deep), frozen until you publish a new card. The markup is here. Models are mapped onto classes.</p></div>
+    <div><div class="who">Theirs · the wallet</div><h3>A balance in cycles</h3><p>1 cycle = 1¢ at list price. Free cycles expire and are spent first; bought ones never expire. Every charge records the card that priced it.</p></div>
+  </div>
+
+  <div class="screens">
+    <a href="workbench.html"><div class="card"><span class="tag work">customer</span><h2>Workbench</h2><p>Balance pill, estimate before sending, live meter, pause at the per-request cap, refunds, low balance. Use the state buttons in the yellow bar.</p></div></a>
+    <a href="project.html"><div class="card"><span class="tag work">customer</span><h2>Project timeline</h2><p>The build as a story: each request, the screen it ended on, its cycles, where they went, and how big the project is next to others.</p></div></a>
+    <a href="wallet.html"><div class="card"><span class="tag work">customer</span><h2>Wallet</h2><p>Grants in the order they're spent, cassette packs (C15–C90) with real prices, per-request limit, daily refill, rewards for outcomes, history.</p></div></a>
+    <a href="share.html"><div class="card"><span class="tag work">public</span><h2>Share page</h2><p>"Made in 9 steps, 1,840 cycles", the build strip, and a remix button with an estimate.</p></div></a>
+    <a href="admin.html"><div class="card"><span class="tag warn">management</span><h2>Management dashboard</h2><p>Revenue vs model cost, markup by class against the floor, rate card editor with impact, model change simulator, pack margins after fees, free cycles, refunds, liability, people.</p></div></a>
+    <div class="card"><span class="tag">try it</span><h2>Price a request</h2>
+      <div class="calc">
+        <span style="grid-column: 1 / -1">Tokens used by one request, Standard class:</span>
+        <label class="faint" style="font-size:11px">cache read<br><input class="num" id="cr" value="420000"></label>
+        <label class="faint" style="font-size:11px">cache write<br><input class="num" id="cw" value="60000"></label>
+        <label class="faint" style="font-size:11px">output<br><input class="num" id="out" value="9000"></label>
+      </div>
+      <p id="priced" style="font-size:13px;color:var(--text)"></p>
+      <p class="faint" style="font-size:11.5px">Uses the sample rate card in <code>assets/data.js</code> (sample vendor prices × 3.0 markup).</p>
+    </div>
+  </div>
+</div>
+<script src="assets/data.js"></script>
+<script>
+protoBar("index.html");
+function p() {
+  const u = { standard: { cache_read: +cr.value, cache_write: +cw.value, output: +out.value, input: 200 } };
+  const c = price(u), raw = rawCost(u);
+  document.getElementById("priced").innerHTML = `= <b class="cyc">${fmt(c)} cycles</b> &nbsp;<span class="faint">(${usd(c * CYCLE_USD)} to the customer, ${usd(raw, 3)} vendor cost, ${(c * CYCLE_USD / raw).toFixed(2)}×) · ${sizeClass(c) === "Sketch" ? "a small change" : c < 500 ? "a feature-sized request" : "a big request"}</span>`;
+}
+["cr", "cw", "out"].forEach(id => document.getElementById(id).oninput = p); p();
+</script>
+</body>
+</html>

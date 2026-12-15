@@ -616,8 +616,8 @@ def test_share_again_keeps_the_link_and_withdraw_removes_it(tmp_path):
 
 import datetime  # noqa: E402
 
-from specdev import admin  # noqa: E402
-from specdev.server import budget_of, change_account  # noqa: E402
+from specdev import admin, credits  # noqa: E402
+from specdev.server import log_entry, wallet, wallet_of  # noqa: E402
 
 ALICE = "11111111-2222-3333-4444-555555555555"
 BOB = "66666666-7777-8888-9999-000000000000"
@@ -650,14 +650,15 @@ def test_admin_lists_people_with_folders_and_invitations(tmp_path):
     home = tmp_path / ALICE
     home.mkdir()
     admin.seen(home, "alice@example.com")
-    change_account(home, {"request": "a game", "at": "2026-10-18T10:00:00Z", "cost": 0.5}, spent=0.5)
+    log_entry(home, {"request": "a game", "at": "2026-10-18T10:00:00Z", "cost": 0.5, "cycles": 150})
+    wallet(home)                                       # opened with the welcome grant
     (home / "projects" / "p1").mkdir(parents=True)
     (tmp_path / "shared").mkdir()                      # not a person
-    people = admin.people(tmp_path, admin.Pool("us-east-1_x", FakeCognito()), budget_of)
+    people = admin.people(tmp_path, admin.Pool("us-east-1_x", FakeCognito()), wallet_of)
     assert [p["id"] for p in people] == [ALICE, BOB]
     alice, bob = people
     assert alice["email"] == "alice@example.com" and alice["requests"] == 1 and alice["projects"] == 1
-    assert alice["account"]["spent"] == 0.5 and alice["status"] == "CONFIRMED"
+    assert alice["account"]["balance"] == credits.WELCOME and alice["status"] == "CONFIRMED"
     assert bob["last"] is None and bob["status"] == "FORCE_CHANGE_PASSWORD" and bob["account"] is None
 
 
@@ -692,11 +693,13 @@ def test_admin_requests_through_the_server(tmp_path, monkeypatch):
     assert server.Handler._admin(me, "/api/admin/invite", {"email": "carol@example.com"}) == {"invited": "carol@example.com"}
     with pytest.raises(server.Refused):
         server.Handler._admin(me, "/api/admin/invite", {"email": "not an address"})
-    granted = server.Handler._admin(me, "/api/admin/grant", {"id": ALICE, "amount": 20})
-    assert granted["account"]["granted"] == server.STARTING_BUDGET + 20
-    assert admin.log_tail(tmp_path / ALICE)[0] == {**admin.log_tail(tmp_path / ALICE)[0], "grant": 20, "by": "boss@example.com"}
+    granted = server.Handler._admin(me, "/api/admin/grant", {"id": ALICE, "amount": 500})
+    assert granted["account"]["balance"] == credits.WELCOME + 500 and granted["account"]["bought"] == 500
+    assert admin.log_tail(tmp_path / ALICE)[0] == {**admin.log_tail(tmp_path / ALICE)[0], "grant": 500, "by": "boss@example.com"}
     with pytest.raises(server.Refused):
-        server.Handler._admin(me, "/api/admin/grant", {"id": ALICE, "amount": 5000})
+        server.Handler._admin(me, "/api/admin/grant", {"id": ALICE, "amount": 500000})
+    with pytest.raises(server.Refused):
+        server.Handler._admin(me, "/api/admin/grant", {"id": ALICE, "amount": 2.5})
     with pytest.raises(server.Refused):
         server.Handler._admin(me, "/api/admin/grant", {"id": "../etc", "amount": 5})
     assert server.Handler._admin(me, "/api/admin/suspend", {"id": ALICE, "suspended": True}) == {"suspended": True}

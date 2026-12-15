@@ -103,7 +103,7 @@ def _report(ws, base: str, note: str = "") -> list[dict]:
         lines.append("Downloads (a .tap loads in any Spectrum emulator; the .bas is the source):\n" + "\n".join(links))
     budget = ws.budget()
     if budget:
-        lines.append(f"Budget left: ${max(0, budget['remaining']):.2f}")
+        lines.append(f"Cycles left: {budget['available']:,}")
     content: list[dict] = [{"type": "text", "text": "\n\n".join(lines)}]
     png = ws.bench.view()
     if png:

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blackjack · made in SpecDev (Cycles prototype)</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 20px; display: grid; gap: 16px; }
+  .player { border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+  .made { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .made .who { font-size: 13px; color: var(--dim); }
+  .strip { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; }
+  .strip div { display: grid; gap: 3px; font-size: 10px; color: var(--faint); text-align: center; }
+  .remix { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="player" id="player"></div>
+  <div class="made">
+    <div><h1>Blackjack</h1><div class="who">by spectrum_fan · made in <b>SpecDev</b> in 9 steps · <span class="cyc">1,840 cycles</span> · <span class="tag work">Epic</span></div></div>
+    <div style="display:flex;gap:8px"><button>Download .tap</button><button>See the listing</button></div>
+  </div>
+  <div class="card">
+    <h2>How it was built</h2>
+    <p class="lede">Each step was one request to the agent.</p>
+    <div class="strip" id="strip"></div>
+  </div>
+  <div class="card remix">
+    <div><h2>Make your own version</h2>
+      <p class="lede" style="margin:4px 0 0">Copies this program into a new project of yours. A variation of a program this size usually takes <b class="num">100–250</b> cycles. New here? You get <b>300 free</b> to start.</p></div>
+    <button class="primary">Remix in SpecDev</button>
+  </div>
+  <p class="faint" style="font-size:12px">Played 64 times · remixed 3 times</p>
+</div>
+<script src="assets/data.js"></script>
+<script>
+protoBar("share.html");
+document.getElementById("player").appendChild(zx("blackjack", 3));
+document.getElementById("strip").innerHTML = "";
+TIMELINE.forEach((t, i) => { const d = document.createElement("div"); d.appendChild(zx(t.frame[0], t.frame[1], false)); d.insertAdjacentHTML("beforeend", `<span>${i + 1}</span>`); d.title = t.req; document.getElementById("strip").appendChild(d); });
+</script>
+</body>
+</html>

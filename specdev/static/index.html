@@ -157,8 +157,28 @@
   .budget.out .meter i { background: var(--bad); }
   .budget b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
   .budget.out b { color: var(--bad-text); }
-  .amounts { position: absolute; top: calc(100% + 8px); right: 0; z-index: 5; background: var(--raised); border: 1px solid var(--line-2);
-    border-radius: 8px; padding: 8px; display: flex; gap: 6px; white-space: nowrap; }
+  .budget .unit { color: var(--muted); }
+  /* Cycles: the wallet sheet, the pause row, the estimate under the composer, where a project's cycles went */
+  .wallet { padding: 12px 16px 16px; overflow-y: auto; display: grid; gap: 14px; }
+  .wallet .big { font: 600 28px var(--sans); font-variant-numeric: tabular-nums; }
+  .wallet .big small { font-size: 14px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .wallet .facts { color: var(--muted); font-size: 13px; display: grid; gap: 3px; }
+  .packs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .pack { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 8px; background: var(--raised);
+    border: 1px solid var(--line-2); color: var(--text); cursor: pointer; font: inherit; }
+  .pack:hover { border-color: var(--accent); }
+  .pack b { font-size: 15px; } .pack span { font-size: 12.5px; color: var(--dim); } .pack small { font-size: 11.5px; color: var(--muted); }
+  .ledger { display: grid; gap: 0; font-size: 13px; }
+  .ledger div { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .ledger small { color: var(--muted); font-size: 11.5px; display: block; }
+  .ledger .plus { color: var(--good); font-variant-numeric: tabular-nums; } .ledger .minus { font-variant-numeric: tabular-nums; }
+  .msg.paused { color: var(--accent); font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #estimate { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .split-bar { display: flex; height: 6px; gap: 2px; border-radius: 3px; overflow: hidden; margin: 6px 0 2px; }
+  .split-bar i { display: block; height: 100%; }
+  .split-key { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--muted); }
+  .split-key span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px;
+    background: var(--c); }
   #shareBtn { display: flex; align-items: center; gap: 7px; }
   #shareBtn .live { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
@@ -398,12 +418,10 @@
     <div class="grow"></div>
     <div class="pill" id="status" role="status"><span class="dot"></span><span id="statusText">Idle</span></div>
     <div class="grow"></div>
-    <div class="budget" id="budget" hidden title="Your budget: click to top up">
-      <span>Budget</span>
+    <div class="budget" id="budget" hidden title="Your cycles: click to see them, or to add more">
       <span class="meter"><i id="budgetBar"></i></span>
-      <b id="budgetLeft"></b>
-      <button class="primary" id="topup" hidden>Top up</button>
-      <div class="amounts" id="amounts" hidden></div>
+      <b id="budgetLeft"></b><span class="unit">cycles</span>
+      <button class="primary" id="topup" hidden>Add cycles</button>
     </div>
     <button id="shareBtn" title="A link anyone can open to play this program"><span class="live" id="shareLive" hidden></span>Share</button>
   </header>
@@ -425,6 +443,7 @@
           <textarea id="input" rows="1" placeholder="What should it build?"></textarea>
           <div class="actions">
             <button type="button" id="attach" title="Send a picture: a program listing to type in, or an image to draw">+ Image</button>
+            <span id="estimate" title="Roughly what a request like this uses. It pauses and asks before going past your limit per request."></span>
             <div class="grow" style="flex:1"></div>
             <button type="button" id="stop" hidden>Stop</button>
             <button class="primary" id="send">Send</button>
@@ -496,6 +515,17 @@
         <pre id="versionText"></pre>
         <div class="bar"><span id="versionNote"></span><button class="primary" id="restore" hidden>Go back to this version</button></div>
       </div>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="walletSheet" hidden>
+  <div class="sheet" style="width: min(640px, 100%)">
+    <h2>Your cycles <button class="text" id="closeWallet">Close</button></h2>
+    <div class="wallet">
+      <div><div class="big" id="walletBig"></div><div class="facts" id="walletFacts"></div></div>
+      <div><div class="facts" style="margin-bottom:8px">Add a cassette of cycles. Bought cycles never run out.</div>
+        <div class="packs" id="packs"></div></div>
+      <div><div class="facts" style="margin-bottom:4px">Recent</div><div class="ledger" id="ledger"></div></div>
     </div>
   </div>
 </div>
@@ -768,10 +798,18 @@ function addEvent(e) {
     t.onclick = () => t.classList.toggle("open");
     log.append(t);
   } else if (e.kind === "error") log.append(el("div", "msg error", e.text));
-  else if (e.kind === "done") {
-    const cost = e.cost ? "  ·  $" + e.cost.toFixed(2) : "";
+  else if (e.kind === "paused") {
+    const row = el("div", "msg paused", "Paused at " + fmt(e.cycles) + " cycles, the limit for one request.");
+    const go = el("button", "", "Carry on");
+    go.onclick = () => { go.disabled = true; input.value = "Carry on where you left off."; send(); };
+    row.append(go);
+    log.append(row);
+  } else if (e.kind === "done") {
+    const cycles = e.cycles != null ? "  ·  " + fmt(e.cycles) + (e.cycles === 1 ? " cycle" : " cycles")
+                 : e.cost ? "  ·  $" + e.cost.toFixed(2) : "";
     log.append(el("div", "msg done" + (e.error ? " error" : ""),
-      (e.error ? "Stopped: " + (e.text || "the agent ended with an error") : "Finished") + "  ·  " + e.seconds + " s  ·  " + e.turns + " steps" + cost));
+      (e.paused ? "Paused" : e.error ? "Stopped: " + (e.text || "the agent ended with an error") : "Finished") +
+      "  ·  " + e.seconds + " s  ·  " + e.turns + " steps" + cycles + (e.error && e.cycles === 0 ? " (not charged)" : "")));
     loadRail();                                // the project's picture may have changed
   }
 }
@@ -1097,8 +1135,18 @@ function showTip(p, row) {
   const desk = (railData.desks || {})[p.id];
   dates.append(el("span", "", "Session"), el("span", "", desk === "working" ? "agent at work" : desk ? "emulator and agent ready"
                                                      : "stopped (starts when opened)"));
-  if (p.cost) dates.append(el("span", "", "Cost"), el("span", "", "$" + p.cost.toFixed(2)));
+  if (p.cycles) dates.append(el("span", "", "Built with"), el("span", "", fmt(p.cycles) + " cycles  ·  " + sizeOf(p.cycles)));
   tip.append(dates);
+  const split = Object.entries(p.spent_on || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  if (split.length) {                          // where the project's cycles went, by what the agent was doing
+    const total = split.reduce((a, [, v]) => a + v, 0), bar = el("div", "split-bar"), key = el("div", "split-key");
+    for (const [k, v] of split) {
+      const [label, colour] = SPLIT[k] || [k, "#6f727b"];
+      const seg = el("i"); seg.style.flex = String(v); seg.style.background = colour; bar.append(seg);
+      const item = el("span", "", label + " " + Math.round(100 * v / total) + "%"); item.style.setProperty("--c", colour); key.append(item);
+    }
+    tip.append(bar, key);
+  }
   const box = row.getBoundingClientRect(), rail = $("rail").getBoundingClientRect();
   tip.style.left = (rail.right + 12) + "px";
   tip.hidden = false;
@@ -1133,6 +1181,8 @@ function update(data) {
   project = data.project;
   if (project && document.activeElement !== $("projectRename")) $("projectName").textContent = project.name;
   if (project) $("projectName").title = (project.summary ? project.summary + "\n\n" : "") + "Click to rename";
+  $("projectSub").textContent = project && project.cycles ? fmt(project.cycles) + " cycles  ·  " + project.size : "";
+  $("projectSub").title = project ? splitText(project.spent_on) : "";
   shareLink = project ? project.share : null;
   $("shareLive").hidden = !shareLink;
   $("adminLink").hidden = !(project && project.admin);
@@ -1147,7 +1197,7 @@ function update(data) {
   showLive(data.live || []);
   if ((data.events.length || (data.live || []).length) && atBottom) log.scrollTop = log.scrollHeight;
   const wasRunning = running;
-  running = data.running; started = data.started; busyText = data.busy || "";
+  running = data.running; started = data.started; busyText = data.busy || ""; meter = data.meter || null;
   if (running !== wasRunning) drawRuns();
   showStatus();
   $("stop").hidden = !running;
@@ -1171,7 +1221,8 @@ function showStatus(state) {
   pill.className = "pill" + (running ? " working" : "");
   const what = (busyText || lastStepLabel || "").toLowerCase();
   $("statusText").textContent = running
-    ? "Working" + (what ? " · " + what : "") + " · " + Math.max(0, Math.round(Date.now() / 1000 - started)) + " s" : "Idle";
+    ? "Working" + (what ? " · " + what : "") + " · " + Math.max(0, Math.round(Date.now() / 1000 - started)) + " s" +
+      (meter ? " · " + fmt(meter.cycles) + (meter.limit != null ? " / " + fmt(meter.limit) : "") + " cycles" : "") : "Idle";
 }
 setInterval(() => { if (running && connected) showStatus(); }, 1000);
 
@@ -1208,30 +1259,72 @@ async function rename(save) {
 $("projectRename").onkeydown = ev => { if (ev.key === "Enter") rename(true); if (ev.key === "Escape") rename(false); };
 $("projectRename").onblur = () => rename(true);
 
-// Hosted, each person has a budget that requests are paid from; it is brought up to date as each one finishes.
+// Hosted, each person has a wallet of cycles that requests are paid from (credits.py): the pill shows what is
+// free to spend, the bar how much of one request's limit that covers. Click it for the wallet.
+const fmt = n => Math.round(n || 0).toLocaleString();
+const sizeOf = n => n < 100 ? "Sketch" : n < 500 ? "Program" : n < 1500 ? "Game" : "Epic";
+const SPLIT = { writing: ["Writing", "#338ced"], testing: ["Testing on the Spectrum", "#00a888"],
+                debugging: ["Debugging", "#e76624"], assembling: ["Assembling", "#d28e05"], thinking: ["Thinking", "#6f727b"] };
+function splitText(spent) {
+  const total = Object.values(spent || {}).reduce((a, b) => a + b, 0);
+  return total ? "Where the cycles went: " + Object.entries(spent).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => (SPLIT[k] || [k])[0].toLowerCase() + " " + Math.round(100 * v / total) + "%").join(", ") : "";
+}
+let wallet = null, meter = null;
 function showBudget(budget) {
+  wallet = budget;
   $("budget").hidden = !budget;
   if (!budget) return;
-  const left = Math.max(0, budget.remaining);
-  $("budgetLeft").textContent = "$" + left.toFixed(2);
-  $("budgetBar").style.width = Math.min(100, 100 * left / Math.max(budget.granted, 0.01)) + "%";
-  $("budget").className = "budget" + (left <= 0 ? " out" : left < 1 ? " low" : "");
-  $("topup").hidden = left > 0;
-  const amounts = $("amounts");
-  if (!amounts.childElementCount) {
-    for (const amount of budget.top_ups) {
-      const b = el("button", "", "+ $" + amount);
-      b.onclick = async ev => {
-        ev.stopPropagation();
-        amounts.hidden = true;
-        try { showBudget((await post("/api/topup", { amount })).budget); } catch (err) { tell(err); }
+  const left = Math.max(0, budget.available);
+  $("budgetLeft").textContent = fmt(left);
+  $("budgetBar").style.width = Math.min(100, 100 * left / Math.max(budget.limit, 1)) + "%";
+  $("budget").className = "budget" + (left < 1 ? " out" : left < budget.limit / 5 ? " low" : "");
+  $("topup").hidden = left >= 1;
+  if (!$("walletSheet").hidden) drawWallet(budget, null);
+}
+function drawWallet(w, history) {
+  $("walletBig").replaceChildren(fmt(w.available), el("small", "", "cycles to spend"));
+  const facts = [];
+  if (w.held) facts.push(fmt(w.held) + " held by requests at work");
+  facts.push(fmt(w.bought) + " bought (never run out)  ·  " + fmt(w.free) + " free");
+  if (w.expiring) facts.push(fmt(w.expiring.cycles) + " free cycles go " + new Date(w.expiring.at * 1000)
+    .toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+  facts.push(w.daily + " free cycles every day  ·  a request pauses and asks at " + fmt(w.limit));
+  $("walletFacts").replaceChildren(...facts.map(f => el("div", "", f)));
+  if (!$("packs").childElementCount) {
+    for (const pack of w.packs) {
+      const b = el("button", "pack");
+      b.append(el("b", "", pack.label + "  ·  $" + pack.price), el("span", "", fmt(pack.cycles) + " cycles"), el("small", "", pack.note));
+      b.onclick = async () => {
+        try { showBudget((await post("/api/topup", { pack: pack.id })).budget); openWallet(); } catch (err) { tell(err); }
       };
-      amounts.append(b);
+      $("packs").append(b);
     }
   }
+  if (!history) return;
+  const words = { welcome: "Welcome", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
+                  carried: "Carried over" };
+  $("ledger").replaceChildren(...history.filter(e => e.kind !== "opened").slice(0, 30).map(e => {
+    const row = el("div"), what = el("span");
+    const plus = e.kind === "grant" || e.kind === "refund";
+    what.append(e.kind === "charge" ? (e.request || "A request") : e.kind === "refund" ? "Refund: " + (e.why || "")
+                : e.note || words[e.source] || "Cycles", el("small", "", new Date(e.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })));
+    row.append(what, el("span", plus ? "plus" : "minus", (plus ? "+" : "−") + fmt(e.cycles)));
+    return row;
+  }));
 }
-$("budget").onclick = ev => { ev.stopPropagation(); $("amounts").hidden = !$("amounts").hidden; };
-document.addEventListener("click", () => { $("amounts").hidden = true; $("avatarMenu").hidden = true; $("seg").classList.remove("open"); });
+async function openWallet() {
+  try {
+    const data = await (await fetch("/api/wallet")).json();
+    if (!data.wallet) return;
+    drawWallet(data.wallet, data.history);
+    $("walletSheet").hidden = false;
+  } catch (err) { tell(err); }
+}
+$("budget").onclick = ev => { ev.stopPropagation(); openWallet(); };
+$("closeWallet").onclick = () => { $("walletSheet").hidden = true; };
+$("walletSheet").onclick = ev => { if (ev.target === $("walletSheet")) $("walletSheet").hidden = true; };
+document.addEventListener("click", () => { $("avatarMenu").hidden = true; $("seg").classList.remove("open"); });
 
 // The avatar's menu: who you are, the admin page (administrators), projects and memory.
 $("avatar").onclick = ev => {
@@ -1278,13 +1371,25 @@ async function send() {
   const text = input.value.trim();
   if (!text && !attachment) return;
   const body = attachment ? { text, image: attachment, kind: $("kind").value } : { text };
-  input.value = ""; input.style.height = "";
+  input.value = ""; input.style.height = ""; $("estimate").textContent = "";
   try { if (asleep) await awake(); await post("/api/message", body); running = true; unattach(); }
   catch (err) { input.value = text; notice(err.message); }
 }
 $("form").onsubmit = ev => { ev.preventDefault(); send(); };
 input.onkeydown = ev => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); } };
-input.oninput = () => { input.style.height = ""; input.style.height = Math.min(input.scrollHeight, 160) + "px"; };
+// Before sending: roughly what a request like this uses (the bands are in credits.BANDS).
+const BANDS = { tweak: [5, 60], fix: [30, 200], feature: [90, 320], program: [300, 1200], picture: [150, 700] };
+function estimate() {
+  const text = input.value.toLowerCase();
+  if (!text.trim() && !attachment) { $("estimate").textContent = ""; return; }
+  const kind = attachment ? "picture"
+    : /\b(fix|bug|broken|crash|error|wrong|doesn'?t|won'?t|isn'?t)\b/.test(text) ? "fix"
+    : /\b(colou?r|faster|slower|rename|change|tweak|move|bigger|smaller|text|word)\b/.test(text) && text.length < 120 ? "tweak"
+    : !shownFiles.length || /\b(write|make|build|create) (a|an|me)\b|\bnew (game|program)\b/.test(text) ? "program" : "feature";
+  const [lo, hi] = BANDS[kind];
+  $("estimate").textContent = "about " + lo + "–" + fmt(hi) + " cycles";
+}
+input.oninput = () => { input.style.height = ""; input.style.height = Math.min(input.scrollHeight, 160) + "px"; estimate(); };
 $("stop").onclick = () => post("/api/stop").catch(tell);
 
 // -- the sheets ----------------------------------------------------------------------------------
@@ -1348,8 +1453,8 @@ $("historyBtn").onclick = async () => {
     for (const v of versions) {
       const b = el("button");
       b.dataset.n = v.n;
-      b.append("Version " + v.n + "  ·  " + new Date(v.at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" }),
-               el("small", "", v.why));
+      b.append("Version " + v.n + "  ·  " + new Date(v.at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) +
+               (v.cycles != null ? "  ·  " + fmt(v.cycles) + " cycles" : ""), el("small", "", v.why));
       b.onclick = () => showVersion(v, v.files.includes(currentFile) ? currentFile : v.files[0]);
       list.append(b);
     }

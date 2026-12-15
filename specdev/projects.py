@@ -119,8 +119,10 @@ class Project:
                 out.append(version)
         return out
 
-    def keep_version(self, why: str) -> dict | None:
-        """Copy the source files as a new version, unless they are the same as the last one kept."""
+    def keep_version(self, why: str, **extra) -> dict | None:
+        """Copy the source files as a new version, unless they are the same as the last one kept.
+
+        ``extra`` is kept with it (after a request: the cycles it cost)."""
         with self._lock:
             files = self._sources()
             versions = self.versions()
@@ -131,7 +133,7 @@ class Project:
             folder.mkdir(parents=True, exist_ok=True)
             for name, data in files.items():
                 (folder / name).write_bytes(data)
-            version = {"n": n, "at": time.time(), "why": why, "files": sorted(files)}
+            version = {"n": n, "at": time.time(), "why": why, "files": sorted(files), **extra}
             kept = [*versions, version][-MAX_VERSIONS:]
             for gone in versions[: len(versions) + 1 - len(kept)]:
                 shutil.rmtree(self.folder / "history" / str(gone["n"]), ignore_errors=True)
@@ -188,7 +190,9 @@ class Project:
                 "created": meta.get("created", meta["updated"]), "updated": meta["updated"],
                 "used": max(meta.get("used", 0), meta["updated"]), "favourite": bool(meta.get("favourite")),
                 "folder": meta.get("folder") or "", "files": files,
-                "cost": round(meta.get("cost", 0), 4), "thumb": (self.folder / "thumb.png").is_file()}
+                "cost": round(meta.get("cost", 0), 4), "cycles": meta.get("cycles", 0),
+                "spent_on": meta.get("spent_on") or {},
+                "thumb": (self.folder / "thumb.png").is_file()}
 
 
 class Library:

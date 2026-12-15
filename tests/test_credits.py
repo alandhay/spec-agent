@@ -1,0 +1,219 @@
+"""Cycles: the rate card, wallets, and how the agent counts each request's own usage."""
+
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from specdev import admin, credits
+from specdev.agent import Session
+
+SONNET = "global.anthropic.claude-sonnet-5"
+CARD = credits.RateCard({
+    "version": "test-1", "cycle_usd": 0.01, "markup": 3.0, "floor": 2.2, "minimum_charge": 1, "default": "deep",
+    "classes": {
+        "quick": {"match": ["haiku"], "vendor": {"input": 1, "output": 5, "cache_read": 0.1, "cache_write": 1.25},
+                  "cycles": {"input": 300, "output": 1500, "cache_read": 30, "cache_write": 375}},
+        "standard": {"match": ["sonnet"], "vendor": {"input": 2, "output": 10, "cache_read": 0.2, "cache_write": 2.5},
+                     "cycles": {"input": 600, "output": 3000, "cache_read": 60, "cache_write": 750}},
+        "deep": {"match": ["opus"], "vendor": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5},
+                 "cycles": {"input": 1200, "output": 6000, "cache_read": 60, "cache_write": 1500}},
+    }})
+
+
+# -- the rate card ----------------------------------------------------------------------------
+
+def test_rate_card_prices_by_class_and_rounds_up():
+    assert CARD.class_of(SONNET) == "standard" and CARD.class_of("claude-haiku-5-5") == "quick"
+    assert CARD.class_of("some-new-model") == "deep"              # unknown: priced as the dearest default
+    used = {SONNET: {"output": 1000, "cache_read": 100000}}       # 3 + 6 cycles
+    assert CARD.cycles(used) == pytest.approx(9.0)
+    assert CARD.charge(used) == 9
+    assert CARD.charge({SONNET: {"output": 10}}) == 1             # the minimum charge
+    assert CARD.charge({}) == 0
+    assert CARD.vendor_usd(used) == pytest.approx(0.03)            # 9 cycles = $0.09 = 3x
+    assert CARD.check() == []
+
+
+def test_rate_card_check_finds_a_price_below_the_floor():
+    data = json.loads(json.dumps(CARD.data))
+    data["classes"]["deep"]["cycles"]["output"] = 3000            # 1.5x
+    assert ["deep output" in p for p in credits.RateCard(data).check()] == [True]
+
+
+def test_shipped_rate_card_keeps_its_floor():
+    card = credits.RateCard.load()
+    assert card.check() == [] and card.class_of(SONNET) == "standard"
+
+
+def test_size_classes_and_where_cycles_went():
+    assert [credits.size_of(n) for n in (0, 99, 100, 499, 500, 1500)] == ["Sketch", "Sketch", "Program", "Program", "Game", "Epic"]
+    assert credits.spent_on(["Write", "run_program", "run_program", "Agent"], 100) == \
+        {"testing": 50, "thinking": 25, "writing": 25}
+    assert credits.spent_on([], 10) == {"thinking": 10}
+
+
+# -- wallets -----------------------------------------------------------------------------------
+
+class Clock:
+    def __init__(self, t=1_800_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def test_a_new_wallet_has_the_welcome_grant(tmp_path):
+    clock = Clock()
+    wallet = credits.Wallet(tmp_path, now=clock)
+    assert wallet.balance() == credits.WELCOME
+    clock.t += 31 * credits.DAY
+    assert wallet.balance() == 0                                  # the welcome lasts 30 days
+
+
+def test_old_budgets_carry_over_at_their_selling_value(tmp_path):
+    wallet = credits.Wallet(tmp_path, carried_usd=2.5, now=Clock())
+    summary = wallet.summary()
+    assert summary["balance"] == 750 and summary["bought"] == 750   # $2.50 of cost sells for 750 cycles; never expires
+    assert credits.Wallet(tmp_path / "x", carried_usd=0, now=Clock()).balance() == 0
+
+
+def test_spending_takes_the_soonest_to_expire_first(tmp_path):
+    clock = Clock()
+    wallet = credits.Wallet(tmp_path, carried_usd=0, now=clock)
+    wallet.buy("C15")                                             # 500, never expires
+    wallet.grant(100, "reward", days=30)
+    wallet.daily()                                                # 30, gone at midnight
+    assert wallet.daily() is None                                 # once a day
+    assert wallet.balance() == 630
+    assert wallet.hold("p1", 200) == 200
+    assert wallet.available() == 430
+    charge = wallet.settle("p1", 150, {"request": "x"})
+    assert charge["cycles"] == 150 and list(charge["draws"].values()) == [30, 100, 20]   # daily, reward, then bought
+    left = {g["source"]: g["left"] for g in wallet.grants()}
+    assert left == {"pack": 480, "reward": 0, "daily": 0}
+    assert wallet.available() == 480
+    clock.t += credits.DAY
+    assert wallet.daily() is not None and wallet.balance() == 510
+
+
+def test_a_charge_never_goes_past_the_hold(tmp_path):
+    wallet = credits.Wallet(tmp_path, carried_usd=0, now=Clock())
+    wallet.grant(50, "admin")
+    assert wallet.hold("p1", 500) == 50                           # as many as there are
+    charge = wallet.settle("p1", 80, {})
+    assert (charge["cycles"], charge["priced"]) == (50, 80) and wallet.balance() == 0
+    assert wallet.hold("p2") == 0
+
+
+def test_holds_are_shared_by_every_wallet_of_a_person(tmp_path):
+    a = credits.Wallet(tmp_path, carried_usd=0, now=Clock())
+    a.grant(100, "admin")
+    a.hold("p1", 60)
+    assert credits.Wallet(tmp_path, now=Clock()).available() == 40
+    a.release("p1")
+    assert credits.Wallet(tmp_path, now=Clock()).available() == 100
+
+
+def test_refunds_go_back_to_the_grants_once(tmp_path):
+    wallet = credits.Wallet(tmp_path, carried_usd=0, now=Clock())
+    wallet.grant(100, "admin")
+    wallet.hold("p1", 100)
+    charge = wallet.settle("p1", 41, {"project": "p1"})
+    half = wallet.refund(charge["id"], share=0.5, why="it could not be made to work")
+    assert half["cycles"] == 20 and wallet.balance() == 79
+    assert wallet.refund(charge["id"]) is None                    # only once
+    assert [e["kind"] for e in wallet.history()][:2] == ["refund", "charge"]
+
+
+def test_grants_must_be_positive(tmp_path):
+    with pytest.raises(ValueError):
+        credits.Wallet(tmp_path, now=Clock()).grant(0, "admin")
+
+
+# -- each request's own usage -------------------------------------------------------------------
+
+def result(cost, output, cache_read):
+    return SimpleNamespace(total_cost_usd=cost, usage={},
+                           model_usage={SONNET: {"costUSD": cost, "inputTokens": 1, "outputTokens": output,
+                                                 "cacheReadInputTokens": cache_read, "cacheCreationInputTokens": 0}})
+
+
+def bare_session():
+    session = Session.__new__(Session)
+    session._seen_models, session._seen_cost = {}, 0.0
+    return session
+
+
+def test_a_requests_usage_is_its_share_of_the_running_totals():
+    session = bare_session()
+    first = session._own_usage(result(0.40, 1000, 5000))
+    second = session._own_usage(result(0.45, 1200, 9000))       # the SDK's totals carry on across requests
+    assert first["cost"] == 0.40 and first["models"][SONNET]["output"] == 1000
+    assert second["cost"] == pytest.approx(0.05) and second["models"][SONNET]["output"] == 200
+    assert second["tokens"] == {"input": 0, "cache_read": 4000, "cache_write": 0, "output": 200}
+    again = session._own_usage(result(0.10, 300, 100))           # a new agent process: counted from nothing
+    assert again["cost"] == 0.10 and again["models"][SONNET]["output"] == 300
+
+
+def test_the_meter_pauses_a_request_at_its_limit():
+    session = bare_session()
+    session._price = CARD.cycles
+    session.limit, session._paused, session._metered, session.spent = 10, False, {}, 0.0
+    session._lock = __import__("threading").Lock()
+    session._changed = __import__("threading").Condition(session._lock)
+    session.version, session.events, session._on_event = 0, [], None
+    interrupted = []
+
+    class Client:
+        async def interrupt(self):
+            interrupted.append(True)
+
+    session._client = Client()
+    session.bench = SimpleNamespace(cancel=lambda: None)
+
+    def call(mid, output):
+        return SimpleNamespace(usage={"output_tokens": output}, model=SONNET, message_id=mid)
+
+    async def go():
+        session._meter(call("a", 1000))                          # 3 cycles
+        session._meter(call("a", 1000))                          # the same call again: not counted twice
+        assert round(session.spent) == 3 and not session._paused
+        session._meter(call("b", 2500))                          # 3 + 7.5 = 10.5: over the limit
+        await asyncio.sleep(0)
+        assert session._paused and interrupted == [True]
+        assert session.events[-1]["kind"] == "paused" and session.events[-1]["cycles"] == 10
+
+    asyncio.run(go())
+
+
+# -- the admin's figures -----------------------------------------------------------------------
+
+def test_pricing_shows_markup_owed_and_given(tmp_path, monkeypatch):
+    monkeypatch.setattr(credits, "_card", CARD)
+    now = time.time()
+    home = tmp_path / "11111111-2222-3333-4444-555555555555"
+    home.mkdir()
+    wallet = credits.Wallet(home)                                 # welcome: 300 free
+    wallet.buy("C30")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60))
+    used = {SONNET: {"cost": 0.30, "input": 0, "output": 10000, "cache_read": 1000000, "cache_write": 0}}
+    (home / "log.jsonl").write_text(json.dumps({"at": stamp, "request": "x", "seconds": 5, "cost": 0.30,
+                                                "models": used, "cycles": 90, "priced": 90}) + "\n")
+    p = admin.pricing(tmp_path, now=now)
+    assert p["totals"]["charged"] == 90 and p["totals"]["markup"] == 3.0
+    assert p["classes"]["standard"]["markup"] == 3.0
+    assert p["owed"]["bought"] == 1000 and p["owed"]["usd"] == 10.0
+    assert p["given"]["welcome"] == credits.WELCOME
+    assert p["bought"]["revenue"] == 10 and p["bought"]["packs"] == {"C30": 1}
+    c30 = next(x for x in p["packs"] if x["id"] == "C30")
+    assert c30["fee"] == 0.59 and c30["cost"] == pytest.approx(3.33, abs=0.01)
+
+
+def test_a_share_page_says_how_it_was_built():
+    from specdev.share import page
+    shown = page("abc", "Snake", "snake.bas", {"cycles": 1840, "size": "Epic", "steps": 9})
+    assert "built in 9 steps with 1,840 cycles" in shown and "<b>Epic</b>" in shown
+    assert 'class="built"' not in page("abc", "Snake", None)
