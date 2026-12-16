@@ -35,6 +35,7 @@ from . import admin, credits
 from . import bench as workbench
 from . import mcp
 from .agent import Session, second_program
+from .backup import Backup
 from .memory import Memory
 from .share import CONTENT_TYPES, Shares, ensure_player
 from .projects import SOURCE_TYPES, UNNAMED, Library
@@ -71,6 +72,7 @@ POOL_ADMIN = admin.Pool(POOL) if POOL else None
 
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{6,80}")       # a tool use id, which names a run's saved frame
 SHARES = Shares(DATA / "shared", BUCKET)        # everyone's share links; hosted, served from the bucket
+BACKUP = Backup(DATA, BUCKET)                   # everyone's cycles, logs and memory; hosted, copied to the bucket
 SHARED_NAME = re.compile(r"[A-Za-z0-9_-]{8,40}\.(html|tap|bas|asm|inc)")
 PLAYER_NAME = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\.[a-z0-9.]+|COPYING")
 
@@ -671,6 +673,7 @@ _workspaces_lock = threading.Lock()
 def workspace(user: str) -> Workspace:
     with _workspaces_lock:
         if user not in WORKSPACES:
+            BACKUP.restore(user)            # a rebuilt instance: their ledger back before their wallet opens
             WORKSPACES[user] = Workspace(user)
         return WORKSPACES[user]
 
@@ -710,6 +713,7 @@ def _janitor() -> None:
             in_use()                        # agents at work, or a page open: the service stays up
         for ws in list(WORKSPACES.values()):
             ws.tidy(time.time())
+        BACKUP.sync()
 
 
 # -- sign-in ------------------------------------------------------------------
@@ -1007,6 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
             if not POOL:
                 raise Refused("There are no cycles to grant on your own machine.")
             home.mkdir(parents=True, exist_ok=True)
+            BACKUP.restore(user)            # never open a fresh wallet over one that is only in S3
             wallet(home).grant(amount, "admin", note=str(body.get("note") or "From the workbench"), by=ws.email)
             log_entry(home, {"at": credits.stamp(), "grant": amount, "by": ws.email})
             return {"account": wallet_of(home)}
@@ -1126,6 +1131,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(port: int = 8766, host: str = "127.0.0.1") -> None:
+    if BACKUP.bucket:
+        print(f"backup: {BACKUP.restore_all()} records brought back from S3", flush=True)
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     in_use()

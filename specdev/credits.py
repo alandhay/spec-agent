@@ -156,6 +156,7 @@ class Wallet:
 
     _locks: dict[str, threading.RLock] = {}
     _holds: dict[str, dict[str, int]] = {}
+    _parsed: dict[str, tuple[tuple[int, int], list[dict]]] = {}   # path -> ((mtime_ns, size), entries)
     _shared = threading.Lock()
 
     def __init__(self, home: Path, *, carried_usd: float | None = None, now=time.time) -> None:
@@ -179,6 +180,16 @@ class Wallet:
         return entry
 
     def entries(self) -> list[dict]:
+        """Every entry of the ledger. Read again only when the file has changed (it is asked for on every
+        frame of the page's event stream); the entries are shared, so do not change them."""
+        try:
+            stat = self.path.stat()
+        except OSError:
+            return []
+        mark = (stat.st_mtime_ns, stat.st_size)
+        cached = Wallet._parsed.get(str(self.path))
+        if cached and cached[0] == mark:
+            return list(cached[1])
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -189,7 +200,8 @@ class Wallet:
                 out.append(json.loads(line))
             except ValueError:
                 pass                        # a line cut short by a crash
-        return out
+        Wallet._parsed[str(self.path)] = (mark, out)
+        return list(out)
 
     def _open(self, carried_usd: float | None) -> None:
         """A first ledger: the welcome grant, or what was left of the old dollar budget, carried over.

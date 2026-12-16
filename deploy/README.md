@@ -12,9 +12,10 @@ Browser -> CloudFront (https)
                                per person: agent + Xvfb + Fuse + /var/lib/specdev/data/<id>/programs
                                -> Bedrock (Claude)
 Cognito: sign-in (invited people only)        S3: also the code bundle and a copy of everyone's programs
+                                              and of their cycles, logs and memory (people/, every minute)
 ```
 
-"Unused" means no message sent and no agent working; an open tab alone does not keep it up. `/usr/local/bin/specdev-idle-stop` (cron, every five minutes) copies the programs to the bucket and powers off. Opening the page, or sending a message from a page that says "Asleep", wakes it: about 20 seconds.
+"Unused" means no message sent and no agent working; an open tab alone does not keep it up. `/usr/local/bin/specdev-idle-stop` (cron, every five minutes) copies the programs to the bucket and powers off. Each person's ledger, request log, memory and record are also copied to `people/<id>/` every minute while it runs (`specdev/backup.py`), and brought back when a (rebuilt) instance lacks them. Opening the page, or sending a message from a page that says "Asleep", wakes it: about 20 seconds.
 
 ## First time
 
