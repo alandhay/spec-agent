@@ -110,6 +110,7 @@ function describe(name, inp) {
     case "read_screen": return { label: "READ SCREEN", bar: "cyan", value: "" };
     case "screenshot": return { label: "SCREENSHOT", bar: "cyan", value: "" };
     case "press_keys": return { label: "KEYS", bar: "yellow", value: (inp.keys || []).join(" ") };
+    case "play_test": return { label: "PLAY-TEST", bar: "yellow", value: inp.script || "" };
     case "type_text": return { label: "TYPE", bar: "yellow", value: JSON.stringify(inp.text || "") };
     case "assemble": return { label: "ASSEMBLE " + base(inp.file), bar: "green", value: "" };
     case "remember": return { label: "REMEMBER", bar: "magenta", value: inp.note || "" };
@@ -194,6 +195,14 @@ function addResult(e) {
     colour = ok ? "green" : "red";
     addRun(step, report || (e.error ? "failed" : "no report"), ok, e.frame);
     if (!ok) explainNext = step;
+  } else if (step.name === "play_test") {
+    // The agent's play-test: did the screen move, and did anything look wrong? Its animation joins the runs.
+    const moved = /changed between (\d+) of (\d+)/.exec(e.text || "");
+    const warning = (/^WARNING: (.*)$/m.exec(e.text || "") || [])[1];
+    ok = !e.error && !warning;
+    value = e.error ? (e.text || "failed").split("\n")[0] : warning || (moved ? "moved in " + moved[1] + " of " + moved[2] + " frames" : "played");
+    colour = ok ? "green" : "red";
+    addRun(step, e.error ? "play-test failed" : "play-test" + (warning ? ": " + warning : ""), ok, e.frame);
   } else if (step.name === "read_screen") value = (e.text || "").split("\n").filter(l => /^\s*\d+\|.*\S/.test(l)).length + " lines";
   else if (step.name === "screenshot") value = (e.images || []).length === 1 ? "1 image" : (e.images || []).length + " images";
   else if (step.name === "assemble") {
@@ -203,7 +212,7 @@ function addResult(e) {
   } else if (e.error) { colour = "red"; value = (e.text || "failed").split("\n")[0]; }
   step.bar.style.background = BAR[colour];
   step.val.textContent = value; step.val.title = value;
-  step.el.classList.toggle("good", ok && (step.name === "run_program" || step.name === "debug_program"));
+  step.el.classList.toggle("good", ok && ["run_program", "debug_program", "play_test"].includes(step.name));
   step.el.classList.toggle("bad", !ok);
   // A file written or changed says only that it was; that stays with the details. Everything else shows.
   const into = !e.error && ["Write", "Edit"].includes(step.name) ? step.details : step.body;

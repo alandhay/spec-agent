@@ -384,8 +384,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/run-frame":
                 project = ws.library.projects.get(query.get("project", ""))
                 ident = query.get("id", "")
-                if project and RUN_ID.fullmatch(ident) and (project.folder / "runs" / f"{ident}.png").is_file():
-                    return self._send(200, (project.folder / "runs" / f"{ident}.png").read_bytes(), "image/png")
+                for kind in ("png", "gif"):           # a run's last frame, or a play-test's animation
+                    path = project.folder / "runs" / f"{ident}.{kind}" if project and RUN_ID.fullmatch(ident) else None
+                    if path and path.is_file():
+                        return self._send(200, path.read_bytes(), f"image/{kind}")
             if url.path == "/api/thumb":
                 project = ws.library.projects.get(query.get("id", ""))
                 if project and (project.folder / "thumb.png").is_file():

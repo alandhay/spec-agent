@@ -25,7 +25,7 @@ from specbot.emulator import Emulator, emulator_from_config
 from specbot.errors import SpecbotError
 from specbot.tape import basic_to_tap
 
-from . import debugger, sandbox
+from . import debugger, playtest, sandbox
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAMS = ROOT / "programs"
@@ -64,6 +64,7 @@ class Bench:
         self._lock = _WINDOW_LOCK if WINDOWS else threading.RLock()
         self._emu: Emulator | None = None
         self._last_png: bytes | None = None
+        self.last_gif: bytes | None = None  # the last play-test, as an animation for the page
         self.busy = ""                      # what the emulator is doing, for the page
         self.last_run: str | None = None    # the program most recently loaded
         self._cancelled = threading.Event()
@@ -246,6 +247,35 @@ class Bench:
                 return self._screen(emu, emu.wait_for_report(0))
             finally:
                 self.busy = ""
+
+    def play(self, script: str, every_frames: int = 5) -> tuple[str, bytes]:
+        """Play-test the running program: hold keys by a script while recording the screen.
+
+        Returns a timeline of what changed where (with the screen text at the end) and a filmstrip
+        of frames; keeps the whole recording as a GIF in ``last_gif``.
+        """
+        try:
+            steps = playtest.parse(script)
+        except playtest.PlayError as exc:
+            raise BenchError(str(exc)) from None
+        with self._lock:
+            emu = self._emu or (self._open() if self._window_exists() else None)
+            if emu is None:
+                raise BenchError("Nothing is running to play-test: start the program first with run_program "
+                                 "(for a game that never stops, a short wait_seconds such as 5).")
+            self.busy = "play-testing"
+            self._cancelled.clear()
+            try:
+                shots = playtest.record(emu, steps, every_frames, cancelled=self._cancelled.is_set)
+                report = emu.wait_for_report(0)
+                screen = self._screen(emu, report)
+            finally:
+                self.busy = ""
+        self.last_gif = playtest.gif(shots)
+        text = playtest.describe(shots, steps, report)
+        if self._cancelled.is_set():
+            text = "The play-test was stopped early.\n" + text
+        return f"{text}\n\nThe screen at the end:\n{screen}", playtest.filmstrip(shots)
 
     def type_text(self, text: str) -> str:
         with self._lock:

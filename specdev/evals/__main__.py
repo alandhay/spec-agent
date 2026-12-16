@@ -27,9 +27,15 @@ def verify(task, bench: Bench) -> tuple[list[str], str]:
         return ["no program to run (expected one .bas file)"], ""
     try:
         output = bench.run(file, task.wait, task.check.get("code"))
+        problems = score(task.check, output)
+        if task.check.get("play") and not problems:      # play it: the keys must move something
+            played, _ = bench.play(task.check["play"])
+            problems = [line for line in played.splitlines() if line.startswith("WARNING")]
+            problems += [line for line in played.splitlines() if line.startswith("A BASIC report appeared")]
+            output += "\n\n" + played
     except BenchError as exc:
         return [f"could not run {file}: {exc}"], ""
-    return score(task.check, output), output
+    return problems, output
 
 
 def run_reference(task, folder: Path) -> dict:

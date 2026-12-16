@@ -58,7 +58,7 @@ BANDS = {
 
 # Where a request's cycles went, by the tools it used.
 SPENT_ON = {"Write": "writing", "Edit": "writing", "run_program": "testing", "read_screen": "testing",
-            "screenshot": "testing", "press_keys": "testing", "type_text": "testing",
+            "screenshot": "testing", "press_keys": "testing", "play_test": "testing", "type_text": "testing",
             "debug_program": "debugging", "assemble": "assembling"}
 SIZES = ((100, "Sketch"), (500, "Program"), (1500, "Game"), (math.inf, "Epic"))
 

@@ -180,5 +180,18 @@
     "reference": {
       "ball.bas": "10 LET x=0: LET y=0: LET dx=1: LET dy=1\n20 PRINT AT y,x;\"O\"\n30 PAUSE 2\n40 PRINT AT y,x;\" \"\n50 IF x+dx<0 OR x+dx>31 THEN LET dx=-dx\n60 IF y+dy<0 OR y+dy>21 THEN LET dy=-dy\n70 LET x=x+dx: LET y=y+dy\n80 GO TO 20\n"
     }
+  },
+  {
+    "id": "steer",
+    "kind": "program",
+    "prompt": "Write a little game: an @ sits on row 20 of the screen and moves left while O is held and right while P is held, staying on the screen. It runs forever.",
+    "check": {
+      "report": null,
+      "wait": 8,
+      "play": "wait 10; hold P 40; wait 10; hold O 40; wait 10"
+    },
+    "reference": {
+      "steer.bas": "10 LET x=15\n20 PRINT AT 20,x;\"@\"\n30 LET k$=INKEY$\n40 IF k$=\"p\" AND x<31 THEN PRINT AT 20,x;\" \": LET x=x+1\n50 IF k$=\"o\" AND x>0 THEN PRINT AT 20,x;\" \": LET x=x-1\n60 GO TO 20\n"
+    }
   }
 ]

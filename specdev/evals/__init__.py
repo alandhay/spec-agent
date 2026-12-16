@@ -4,6 +4,8 @@ Each task in ``tasks.json`` is a request as a person might make it, maybe with f
 and a check the harness makes itself on the emulator once the agent has finished (it does not take
 the agent's word): the program's BASIC report, text that must (``text``) or must not (``no_row``)
 be on the screen. A task with ``"report": null`` must still be running after ``wait`` seconds.
+With ``play`` (a play_test script) the harness then plays it, and any warning (the screen never
+changed, nothing changed while keys were held, the program stopped) fails the task.
 Each task also has a ``reference`` solution, so the checks themselves can be tested without the
 agent (``--reference``; CI does this on its headless Fuse).
 

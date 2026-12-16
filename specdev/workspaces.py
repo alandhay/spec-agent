@@ -115,11 +115,14 @@ class Desk:
 
     def _run_frame(self, tool: str, tool_id: str) -> dict | None:
         """Keep the screen a run ended on, so the page can show it in its strip of runs (even after a reload)."""
-        png = self.bench.last_png if tool in ("run_program", "debug_program") else None
-        if not png or not RUN_ID.fullmatch(tool_id):
+        if tool == "play_test":                     # the whole play-test, animated
+            picture, kind = self.bench.last_gif, "gif"
+        else:
+            picture, kind = (self.bench.last_png if tool in ("run_program", "debug_program") else None), "png"
+        if not picture or not RUN_ID.fullmatch(tool_id):
             return None
         (self.project.folder / "runs").mkdir(exist_ok=True)
-        (self.project.folder / "runs" / f"{tool_id}.png").write_bytes(png)
+        (self.project.folder / "runs" / f"{tool_id}.{kind}").write_bytes(picture)
         return {"frame": f"/api/run-frame?project={self.project.id}&id={tool_id}"}
 
     # -- the agent's project tools (see agent.make_tools) -------------------------

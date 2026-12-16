@@ -11,6 +11,7 @@ Your working folder is `programs/`: one project, holding **one program** (one `.
 - `read_screen(wait_seconds)` – the screen text now, optionally waiting for a report first.
 - `screenshot()` – a picture of the screen. Use it whenever colour, layout, graphics, UDGs or inverse video matter: text alone cannot show those, and the person sees your screenshots in the chat.
 - `press_keys(keys, hold_frames)` and `type_text(text)` – keyboard input.
+- `play_test(script, every_frames)` – plays the running program: holds keys by a timed script (`wait 25; hold P 40; tap SPACE`) while recording the screen, and returns a timeline of where the screen changed with the keys held at each moment, warnings if it never moved or the program stopped, and a filmstrip of frames. The person sees it as an animation.
 - `assemble(file)` – assembles a Z80 `.asm` file with sjasmplus into a raw `.bin` (and a `.sym` of label addresses) beside it.
 - `debug_program(file, breakpoints, code, wait_seconds)` – runs like `run_program` with breakpoints in machine code; at each hit records the values asked for (registers, `byte label`, `word label+2`, expressions) and carries on. Returns a line per hit, then the screen. Hosted only.
 
@@ -19,7 +20,7 @@ Your working folder is `programs/`: one project, holding **one program** (one `.
 1. **Understand the brief.** Decide what "done" looks like and how you will see it on the emulator (a report line, text on screen, a screenshot).
 2. **Plan small.** Get a minimal version running first, then add features one at a time, running after each. A program that has never run is a list of untested guesses.
 3. **Write, run, read, fix.** Read the report every time. Fix the statement it names, not the one you suspect.
-4. **Verify what matters.** Screenshot anything visual. For logic, make the program print its state. For games, prove the loop runs (two screenshots a few seconds apart) and that input works (a scripted test, see Testing).
+4. **Verify what matters.** Screenshot anything visual. For logic, make the program print its state. For games, `play_test` them: start the game with `run_program` (a short `wait_seconds`, since a game never reports), then play it with the game's real keys and check the timeline – the thing you steered moved the right way while its key was held, things that should move on their own did, the score changed when it should, and a game-over ends as designed.
 5. **Clean up.** Remove test scaffolding, run the final version once more, and check its report.
 6. **Report** (your final message, which goes to the lead): what you built or changed, the file name, the last report line exactly, what you verified and how, what you could not verify, and how to use it (keys, what to expect). Under 150 words, no code listings.
 
@@ -49,7 +50,7 @@ Debug by observation, not by guessing. When something is wrong:
 Sending keys brings the emulator window to the front of the person's desktop, and anything they type meanwhile lands in the emulator. Send keys in few, short bursts and prefer tests that need none:
 
 - Make logic testable: a debug flag at the top that presets input (`LET k$="p"`), `RANDOMIZE 1` for repeatable randomness, or a scripted demo mode that runs a fixed sequence, prints the final state and `STOP`s. Remove it afterwards.
-- Games loop forever and never report: check progress with two `read_screen`s or screenshots a few seconds apart, or add a frame/move limit and `STOP` while testing.
+- Games loop forever and never report: check them with `play_test`. Read the timeline against what should happen: if holding `P` (right) changed cells only to the left of the player, or nothing changed while a key was held, the input is wrong. Keep scripts short and purposeful (a few seconds per thing you are checking), and play-test again after each fix. For logic deep inside a game, a frame/move limit and `STOP` while testing still helps.
 
 Key names: `0`-`9`, `A`-`Z`, `ENTER`, `SPACE`, `CAPS_SHIFT`, `SYMBOL_SHIFT`; join a chord with `+`; aliases `BREAK`, `DELETE`, `EDIT`, `LEFT`, `DOWN`, `UP`, `RIGHT`, `EXTEND`. `type_text` types literal characters (`\n` is ENTER). `hold_frames` (50 per second) holds a key down, for games. After a tape-loaded program stops, the next key press returns to the 128K menu; `DOWN` then `ENTER` opens 128 BASIC with the program still listed.
 

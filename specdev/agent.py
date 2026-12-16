@@ -54,7 +54,8 @@ CODER = "spectrum-coder"
 SERVER = "spectrum"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 SUBAGENT_TOOL = "Agent"            # how the lead calls the coder
-EMULATOR_TOOLS = ["run_program", "read_screen", "screenshot", "press_keys", "type_text", "assemble", "debug_program"]
+EMULATOR_TOOLS = ["run_program", "read_screen", "screenshot", "press_keys", "play_test", "type_text", "assemble",
+                  "debug_program"]
 _OPEN = object()
 _SLEEP = object()
 _CLOSE = object()
@@ -78,8 +79,13 @@ def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None)
             result = await asyncio.to_thread(fn, *args)
         except (BenchError, SpecbotError) as exc:
             return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
+        def image(png: bytes) -> dict[str, Any]:
+            return {"type": "image", "data": base64.b64encode(png).decode(), "mimeType": "image/png"}
+
         if isinstance(result, bytes):
-            return {"content": [{"type": "image", "data": base64.b64encode(result).decode(), "mimeType": "image/png"}]}
+            return {"content": [image(result)]}
+        if isinstance(result, tuple):                   # (text, picture)
+            return {"content": [{"type": "text", "text": result[0]}, image(result[1])]}
         return {"content": [{"type": "text", "text": result}]}
 
     seconds = {"type": "number", "description": "How long to wait for a BASIC report, in seconds."}
@@ -114,6 +120,22 @@ def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None)
                   hold_frames={"type": "integer", "description": "Frames (1/50 s) to hold each key; default 3."}))
     async def press_keys(args):
         return await call(bench.press, args["keys"], args.get("hold_frames"))
+
+    @tool("play_test",
+          "Play-test the program that is running (start it first with run_program; for a game, a short wait_seconds): "
+          "hold keys by a timed script while the screen is recorded, then return a timeline of what changed where "
+          "(character rows and columns) with the keys held at each moment, warnings if the screen never changed or "
+          "the program stopped, the screen text at the end, and a filmstrip of up to 12 frames. Use it to check that "
+          "a game moves, responds to its keys, scores and ends as it should. At most 30 seconds. Brings the emulator "
+          "window to the front.",
+          _schema(["script"],
+                  script={"type": "string",
+                          "description": "Steps separated by ; - 'wait FRAMES', 'hold KEYS FRAMES', 'tap KEYS' "
+                                         "(50 frames a second; chords with +). E.g. "
+                                         "'wait 25; hold P 40; hold O 40; tap SPACE; wait 50'"},
+                  every_frames={"type": "integer", "description": "Frames between captures (default 5: ten a second)"}))
+    async def play_test(args):
+        return await call(bench.play, args["script"], int(args.get("every_frames") or 5))
 
     @tool("type_text",
           "Type literal text on the Spectrum keyboard (\\n is ENTER), then return the screen text. "
@@ -158,7 +180,7 @@ def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None)
                                       write=bool(b.get("write"))) for b in args.get("breakpoints") or []]
         return await call(bench.debug, args["file"], points, args.get("wait_seconds", 30), args.get("code") or [])
 
-    tools = [run_program, read_screen, screenshot, press_keys, type_text, assemble, debug_program]
+    tools = [run_program, read_screen, screenshot, press_keys, play_test, type_text, assemble, debug_program]
     if projects is not None:
         about = {"name": {"type": "string", "description": "A short title, e.g. \"Snake with sound\" (at most 48 characters)"},
                  "summary": {"type": "string", "description": "One or two sentences on what the program is and does, "
