@@ -3,7 +3,7 @@ inviting, crediting and suspending them. Used by the admin page (static/admin.ht
 
 Each person's folder (DATA/<their Cognito id>) holds:
     person.json    their address, when they were first and last seen, whether they are suspended
-    account.json   what they have been granted and what they have spent (see server.Workspace)
+    account.json   what they have been granted and what they have spent (see workspaces.Workspace)
     log.jsonl      every request, top-up and grant, with its cost
 Invitations and the Cognito side of suspending go through the user pool; on your own machine there
 is no pool, and the one person ("local") is shown with what can be known without it.

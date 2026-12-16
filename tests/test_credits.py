@@ -245,7 +245,7 @@ def test_a_request_with_a_result_is_not_recorded_twice():
 
 
 def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monkeypatch):
-    from specdev import server
+    from specdev import server, settings
 
     def person(email):
         ws = server.Workspace.__new__(server.Workspace)
@@ -253,8 +253,8 @@ def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monk
         ws.wallet = credits.Wallet(ws.home, carried_usd=0)
         return ws
 
-    monkeypatch.setattr(server, "ADMINS", {"boss@example.com"})
-    monkeypatch.setattr(server, "FREE_PACKS", False)
+    monkeypatch.setattr(settings, "ADMINS", {"boss@example.com"})
+    monkeypatch.setattr(settings, "FREE_PACKS", False)
     monkeypatch.setattr(credits, "DAILY", 0)                     # no free cycles today, to reach the gate
     alice = person("alice@example.com")
     with pytest.raises(server.Refused):
@@ -264,6 +264,6 @@ def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monk
     boss = person("boss@example.com")
     boss.top_up("C15")
     assert boss.wallet.balance() == 500 and boss.budget()["buy"] is True
-    monkeypatch.setattr(server, "FREE_PACKS", True)              # a test stack
+    monkeypatch.setattr(settings, "FREE_PACKS", True)              # a test stack
     alice.top_up("C15")
     assert alice.wallet.balance() == 500

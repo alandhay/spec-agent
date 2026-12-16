@@ -223,7 +223,7 @@ def test_guard_allows_one_program_per_project(tmp_path):
 
 
 def test_a_second_program_cannot_be_saved_by_hand(local_workspace):
-    from specdev import server
+    from specdev import server, settings
 
     ws, _ = local_workspace
     ws.save_file("snake.bas", "10 PRINT 1\n")
@@ -432,7 +432,7 @@ def test_deleting_a_project_keeps_a_copy_and_opens_another(tmp_path):
 
 
 def test_workspace_arranges_projects(local_workspace):
-    from specdev import server
+    from specdev import server, settings
 
     ws, _ = local_workspace
     project = ws.library.current
@@ -461,10 +461,10 @@ def test_project_summary_is_listed(tmp_path):
 @pytest.fixture
 def local_workspace(tmp_path, monkeypatch):
     """A workspace on your own machine whose agent records requests instead of answering them."""
-    from specdev import server
+    from specdev import server, settings
 
-    monkeypatch.setattr(server, "DATA", tmp_path)
-    monkeypatch.setattr(server, "POOL", "")
+    monkeypatch.setattr(settings, "DATA", tmp_path)
+    monkeypatch.setattr(settings, "POOL", "")
     sent = []
     # Every desk's agent (a hand-off opens another) records what it is asked instead of answering.
     monkeypatch.setattr(Session, "send", lambda self, told, shown=None, **extra: sent.append((told, shown, extra)))
@@ -532,7 +532,7 @@ def test_a_hand_off_in_the_background_leaves_the_page_where_it_is(local_workspac
 
 
 def test_each_project_at_work_has_its_own_desk(local_workspace):
-    from specdev import server
+    from specdev import server, settings
 
     ws, sent = local_workspace
     first, desk = ws.library.current, ws.focused
@@ -544,14 +544,14 @@ def test_each_project_at_work_has_its_own_desk(local_workspace):
     assert desk.bench.scratch != ws.focused.bench.scratch       # an emulator each
     desk.session.running = False
     ws.watching = 1
-    ws.tidy(time.time() + server.IDLE_DESK_S + 1)                # idle too long: closed, but not the one shown
+    ws.tidy(time.time() + settings.IDLE_DESK_S + 1)                # idle too long: closed, but not the one shown
     assert list(ws.desks) == [ws.library.current.id]
 
 
 def test_too_many_desks_close_the_longest_idle(local_workspace, monkeypatch):
-    from specdev import server
+    from specdev import server, settings
 
-    monkeypatch.setattr(server, "MAX_DESKS", 2)
+    monkeypatch.setattr(settings, "MAX_DESKS", 2)
     ws, _ = local_workspace
     ids = []
     for name in ("a", "b", "c"):
@@ -682,13 +682,13 @@ def test_admin_pool_calls(tmp_path):
 
 
 def test_admin_requests_through_the_server(tmp_path, monkeypatch):
-    from specdev import server
+    from specdev import server, settings
 
     cognito = FakeCognito()
-    monkeypatch.setattr(server, "DATA", tmp_path)
-    monkeypatch.setattr(server, "POOL", "us-east-1_x")
+    monkeypatch.setattr(settings, "DATA", tmp_path)
+    monkeypatch.setattr(settings, "POOL", "us-east-1_x")
     monkeypatch.setattr(server, "POOL_ADMIN", admin.Pool("us-east-1_x", cognito))
-    monkeypatch.setattr(server, "ADMINS", {"boss@example.com"})
+    monkeypatch.setattr(settings, "ADMINS", {"boss@example.com"})
     me = type("W", (), {"is_admin": True, "email": "boss@example.com", "home": tmp_path / BOB})()
     assert server.Handler._admin(me, "/api/admin/invite", {"email": "carol@example.com"}) == {"invited": "carol@example.com"}
     with pytest.raises(server.Refused):
@@ -816,7 +816,7 @@ def test_dashboard_time_calls_and_models(tmp_path):
 
 
 def test_minutes_are_counted(tmp_path, monkeypatch, local_workspace):
-    from specdev import server
+    from specdev import server, settings
 
     ws, _ = local_workspace
     monkeypatch.setattr(server, "USAGE", tmp_path / "usage.json")
@@ -827,3 +827,14 @@ def test_minutes_are_counted(tmp_path, monkeypatch, local_workspace):
     day = json.loads((tmp_path / "usage.json").read_text())["2027-01-15"]
     assert (day["service"], day["desks"], day["pages"], day["fuse"]) == (2, 2, 2, 0)   # no emulator started here
 
+
+
+def test_the_page_files_are_served_and_deployed():
+    from specdev import server
+
+    static = server.STATIC
+    page = (static / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="/app.css">' in page and '<script src="/app.js"></script>' in page
+    deploy = (static.parent.parent / "deploy" / "deploy.py").read_text(encoding="utf-8")
+    for name in server.PAGE_FILES:
+        assert (static / name).is_file() and f'"{name}"' in deploy

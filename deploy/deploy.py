@@ -56,9 +56,11 @@ def publish_page(out: dict[str, str]) -> None:
     aws("s3", "cp", fh.name, f"s3://{out['Bucket']}/site/api/config", "--content-type", "application/json",
         "--cache-control", "no-cache")
     Path(fh.name).unlink()
-    for page in ("index.html", "admin.html"):
+    html, css, js = "text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript; charset=utf-8"
+    pages = {"index.html": html, "admin.html": html, "app.css": css, "app.js": js}   # as server.PAGE_FILES
+    for page, content_type in pages.items():
         aws("s3", "cp", str(ROOT / "specdev" / "static" / page), f"s3://{out['Bucket']}/site/{page}",
-            "--content-type", "text/html; charset=utf-8",
+            "--content-type", content_type,
             "--cache-control", "no-cache")    # browsers check for a new version each time, so a publish shows at once
     # The browser emulator that share links play in (JSSpeccy, pinned by its checksum in specdev/share.py).
     sys.path.insert(0, str(ROOT))
