@@ -64,6 +64,9 @@ PUBLIC_URL = os.environ.get("SPECDEV_URL", "").rstrip("/")    # how the outside 
 ACTIVITY = os.environ.get("SPECDEV_ACTIVITY", "")             # touched while in use; the instance stops when it goes stale
 # Who may use the admin page (sign-in addresses, comma-separated). On your own machine, you.
 ADMINS = {a.strip().lower() for a in os.environ.get("SPECDEV_ADMINS", "").split(",") if a.strip()}
+# There is no payment step yet, so a pack "bought" on the page is free. Only admins may add one
+# (to try the page) unless this is set, e.g. on a test stack where nobody spends real money.
+FREE_PACKS = os.environ.get("SPECDEV_FREE_PACKS", "") == "1"
 POOL_ADMIN = admin.Pool(POOL) if POOL else None
 
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{6,80}")       # a tool use id, which names a run's saved frame
@@ -230,6 +233,8 @@ class Desk:
         """
         project, card = self.project, credits.card()
         self.active = time.time()
+        if request.get("unfinished"):     # no result came, so no cost from the SDK: work it out from the card
+            request = {**request, "cost": round(card.vendor_usd(request.get("models") or {}), 5)}
         cycles = card.charge(request.get("models") or {})
         entry = {**request, "project": project.id, "card": card.version, "priced": cycles}
         if self.ws.hosted:
@@ -502,15 +507,22 @@ class Workspace:
         if self._daily != today:
             self._daily = today
             self.wallet.daily()
-        return self.wallet.summary()
+        return {**self.wallet.summary(), "buy": self.can_buy}
 
     @property
     def is_admin(self) -> bool:
         return not self.hosted or self.email.lower() in ADMINS
 
+    @property
+    def can_buy(self) -> bool:
+        """May this person add a pack from the page? Not without a payment step, except admins and FREE_PACKS."""
+        return FREE_PACKS or self.is_admin
+
     def top_up(self, pack: str) -> None:
         # In a real service this is the moment to take the payment, and to add the cycles
-        # only once it has gone through. Here they are simply granted.
+        # only once it has gone through. There is no payment yet, so only can_buy people get here.
+        if not self.can_buy:
+            raise Refused("Cycles are not on sale yet. Ask the workbench's admin for more.")
         grant = self.wallet.buy(pack)
         log_entry(self.home, {"at": credits.stamp(), "top_up": credits.PACKS[pack]["price"], "pack": pack,
                               "cycles": grant["cycles"]})
@@ -519,7 +531,8 @@ class Workspace:
         budget = self.budget()
         if budget and budget["available"] < 1:
             return ("You have no cycles left." if not budget["held"] else
-                    "Your other projects at work are holding the rest of your cycles.") + " Add a cassette of cycles to carry on."
+                    "Your other projects at work are holding the rest of your cycles.") + (
+                       " Add a cassette of cycles to carry on." if self.can_buy else " Ask the workbench's admin for more.")
         if running_requests() >= MAX_RUNNING:
             return "The workbench is busy with other requests. Try again in a minute."
         return None

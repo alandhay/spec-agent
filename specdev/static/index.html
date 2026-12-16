@@ -1291,7 +1291,11 @@ function drawWallet(w, history) {
     .toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
   facts.push(w.daily + " free cycles every day  ·  a request pauses and asks at " + fmt(w.limit));
   $("walletFacts").replaceChildren(...facts.map(f => el("div", "", f)));
-  if (!$("packs").childElementCount) {
+  $("packs").previousElementSibling.textContent = w.buy === false
+    ? "Cycles are not on sale yet. Ask the workbench's admin if you need more."
+    : "Add a cassette of cycles. Bought cycles never run out.";
+  $("packs").hidden = w.buy === false;
+  if (!$("packs").childElementCount && w.buy !== false) {
     for (const pack of w.packs) {
       const b = el("button", "pack");
       b.append(el("b", "", pack.label + "  ·  $" + pack.price), el("span", "", fmt(pack.cycles) + " cycles"), el("small", "", pack.note));

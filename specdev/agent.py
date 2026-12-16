@@ -14,6 +14,7 @@ import itertools
 import os
 import shlex
 import shutil
+import sys
 import threading
 import time
 import warnings
@@ -290,6 +291,7 @@ class Session:
         self.spent = 0.0                    # cycles the current request has used so far, as it goes
         self.limit: int | None = None
         self._paused = False
+        self._recorded = False              # has the current request been given to on_done?
         self._metered: dict[str, tuple[str, dict]] = {}   # this request's model calls: id -> (model, usage)
         # The SDK's totals in a ResultMessage run on for as long as the agent process does (they are not
         # each request's own): what they were at the end of the last request, to take away.
@@ -478,7 +480,7 @@ class Session:
             self._set_running(True)
             self._tools, self._answered = [], False
             self._calls = {"lead": set(), "coder": set()}   # the model's replies this request (one per call)
-            self._metered, self._paused = {}, False
+            self._metered, self._paused, self._recorded = {}, False, False
             with self._lock:
                 self.spent = 0.0
                 self.limit = self._limit() if self._limit else None
@@ -506,6 +508,7 @@ class Session:
                     await self._drop_client()
                     self._resume = None
             finally:
+                self._record_unfinished()
                 with self._lock:
                     self.running = False
                     self._live = {}
@@ -574,6 +577,7 @@ class Session:
                 self._retry = True          # see _main: try once more without the saved session
                 return
             self._resume = message.session_id or self._resume
+            self._recorded = True
             used = self._own_usage(message)
             cycles = self._price(used.get("models") or {}) if self._price else None
             record = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "request": self._request,
@@ -596,11 +600,7 @@ class Session:
             return
         key = message.message_id or str(id(message))
         self._metered[key] = (message.model or "", message.usage)       # a call's later messages repeat its usage
-        models: dict[str, dict] = {}
-        for model, usage in self._metered.values():
-            into = models.setdefault(model, {})
-            for long, short in TOKEN_KINDS.items():
-                into[short] = into.get(short, 0) + int(usage.get(long) or 0)
+        models = self.metered_models()
         with self._lock:
             self.spent = self._price(models)
             self._bump()
@@ -609,6 +609,35 @@ class Session:
             self.emit("paused", cycles=round(self.spent), limit=self.limit)
             self.bench.cancel()
             asyncio.ensure_future(self._client.interrupt())
+
+    def metered_models(self) -> dict[str, dict]:
+        """The current request's tokens so far, {model: {kind: count}}, as the model calls reported them."""
+        models: dict[str, dict] = {}
+        for model, usage in self._metered.values():
+            into = models.setdefault(model, {})
+            for long, short in TOKEN_KINDS.items():
+                into[short] = into.get(short, 0) + int(usage.get(long) or 0)
+        return models
+
+    def _record_unfinished(self) -> None:
+        """A request that ended without a result (the agent process died, the connection dropped...) still
+        used the tokens the meter counted: record it from those, so it is charged like any other."""
+        if self._recorded or not self._on_done:
+            return
+        self._recorded = True
+        models = {m: k for m, k in self.metered_models().items() if any(k.values())}
+        if not models:
+            return
+        record = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "request": self._request,
+                  "seconds": round(time.time() - (self.started or time.time()), 1), "turns": 0,
+                  "tools": self._tools, "session": self._resume, "failed": True, "unfinished": True,
+                  "cost": 0.0, "models": models,
+                  "tokens": {kind: sum(m.get(kind, 0) for m in models.values()) for kind in TOKEN_KINDS.values()},
+                  "calls": {who: len(ids) for who, ids in self._calls.items()}}
+        try:
+            self._on_done(record)
+        except Exception as exc:            # never let the accounting stop the agent's thread
+            print(f"agent: could not record an unfinished request: {exc}", file=sys.stderr, flush=True)
 
     def _own_usage(self, message: ResultMessage) -> dict:
         """This request's own usage and cost: the message's running totals less those at the last request's end."""

@@ -217,3 +217,53 @@ def test_a_share_page_says_how_it_was_built():
     shown = page("abc", "Snake", "snake.bas", {"cycles": 1840, "size": "Epic", "steps": 9})
     assert "built in 9 steps with 1,840 cycles" in shown and "<b>Epic</b>" in shown
     assert 'class="built"' not in page("abc", "Snake", None)
+
+
+def test_a_request_that_ends_without_a_result_is_still_recorded():
+    session = bare_session()
+    done = []
+    session._on_done, session._recorded, session.started = done.append, False, time.time() - 5
+    session._request, session._tools, session._resume = "make a game", ["Write", "run_program"], "s1"
+    session._calls = {"lead": {"a"}, "coder": {"b"}}
+    session._metered = {"a": (SONNET, {"output_tokens": 1000, "cache_read_input_tokens": 100000}),
+                        "b": ("claude-haiku-5-5", {"input_tokens": 0})}       # a call with nothing counted
+    session._record_unfinished()
+    session._record_unfinished()                                  # once only
+    assert len(done) == 1
+    record = done[0]
+    assert record["unfinished"] and record["failed"] and record["tools"] == ["Write", "run_program"]
+    assert record["models"] == {SONNET: {"input": 0, "cache_read": 100000, "cache_write": 0, "output": 1000}}
+    assert CARD.charge(record["models"]) == 9 and record["calls"] == {"lead": 1, "coder": 1}
+
+
+def test_a_request_with_a_result_is_not_recorded_twice():
+    session = bare_session()
+    done = []
+    session._on_done, session._recorded, session._metered = done.append, True, {"a": (SONNET, {"output_tokens": 5})}
+    session._record_unfinished()
+    assert done == []
+
+
+def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monkeypatch):
+    from specdev import server
+
+    def person(email):
+        ws = server.Workspace.__new__(server.Workspace)
+        ws.hosted, ws.email, ws.home, ws._daily = True, email, tmp_path / email, None
+        ws.wallet = credits.Wallet(ws.home, carried_usd=0)
+        return ws
+
+    monkeypatch.setattr(server, "ADMINS", {"boss@example.com"})
+    monkeypatch.setattr(server, "FREE_PACKS", False)
+    monkeypatch.setattr(credits, "DAILY", 0)                     # no free cycles today, to reach the gate
+    alice = person("alice@example.com")
+    with pytest.raises(server.Refused):
+        alice.top_up("C90")
+    assert alice.wallet.balance() == 0 and alice.budget()["buy"] is False
+    assert "Ask the workbench's admin" in alice._gate()
+    boss = person("boss@example.com")
+    boss.top_up("C15")
+    assert boss.wallet.balance() == 500 and boss.budget()["buy"] is True
+    monkeypatch.setattr(server, "FREE_PACKS", True)              # a test stack
+    alice.top_up("C15")
+    assert alice.wallet.balance() == 500
