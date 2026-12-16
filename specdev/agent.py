@@ -44,11 +44,12 @@ from claude_agent_sdk import (
 from specbot.errors import SpecbotError
 
 from . import debugger, sandbox
+from .prompts import strip_markers
 from .bench import Bench, BenchError
 from .memory import Memory
 
 PROMPT = (Path(__file__).resolve().parent / "prompt.md").read_text(encoding="utf-8")          # the lead
-CODER_PROMPT = (Path(__file__).resolve().parent / "coder.md").read_text(encoding="utf-8")    # its specialist
+CODER_PROMPT = strip_markers((Path(__file__).resolve().parent / "coder.md").read_text(encoding="utf-8"))  # its specialist
 CODER = "spectrum-coder"
 SERVER = "spectrum"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
