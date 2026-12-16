@@ -38,14 +38,16 @@ DAILY = int(os.environ.get("SPECDEV_DAILY_CYCLES", "30"))            # free each
 REQUEST_LIMIT = int(os.environ.get("SPECDEV_REQUEST_LIMIT", "500"))  # a request pauses when it has used this many
 FREE_DAYS = 30                                                       # how long welcome and reward grants last
 
-# Cassette lengths: what a person can buy. The price is in dollars; the bigger packs carry a bonus.
+# Cassette lengths: what a person can buy. The price is in pounds (CURRENCY); the bigger packs carry a bonus.
+CURRENCY, SYMBOL = "gbp", "\u00a3"
 PACKS = {
     "C15": {"cycles": 500, "price": 5, "label": "C15", "note": "a few small programs"},
     "C30": {"cycles": 1000, "price": 10, "label": "C30", "note": "a game, with room to polish it"},
     "C60": {"cycles": 2100, "price": 20, "label": "C60", "note": "two games (+5%)"},
     "C90": {"cycles": 4400, "price": 40, "label": "C90", "note": "four or five games (+10%)"},
 }
-CARD_FEE = (0.029, 0.30)        # what a card payment costs: a share and a fixed part (for the admin's margins)
+CARD_FEE = (0.02, 0.20)         # what a card payment costs in £, Stripe UK with a mix of UK and other cards
+USD_PER_GBP = 1.27              # for the admin's margins: model costs are in dollars, packs in pounds
 
 # Roughly what each kind of request costs, for the estimate shown before sending (cycles, low-high).
 BANDS = {
@@ -224,8 +226,8 @@ class Wallet:
             kind = entry.get("kind")
             if kind == "grant":
                 grants[entry["id"]] = {**entry, "left": entry["cycles"]}
-            elif kind in ("charge", "refund"):
-                sign = -1 if kind == "charge" else 1
+            elif kind in ("charge", "refund", "revoke"):
+                sign = 1 if kind == "refund" else -1
                 for gid, n in (entry.get("draws") or {}).items():
                     if gid in grants:
                         grants[gid]["left"] += sign * n
@@ -270,10 +272,39 @@ class Wallet:
             end = (int(now // DAY) + 1) * DAY
             return self.grant(DAILY, "daily", days=(end - now) / DAY, note="Today's free cycles", day=day)
 
-    def buy(self, pack: str) -> dict:
-        """Add a pack's cycles. This is where a real service takes the payment first (and only then grants)."""
+    def buy(self, pack: str, payment: str = "", **paid) -> dict | None:
+        """Add a pack's cycles. With ``payment`` (a Stripe Checkout Session id) only once: None if that
+        payment already added them. ``paid`` (payment_intent, amount...) is kept with the grant."""
         spec = PACKS[pack]
-        return self.grant(spec["cycles"], "pack", note=f"{spec['label']} pack", pack=pack, price=spec["price"])
+        with self.lock:
+            if payment and self.bought_with(payment):
+                return None
+            extra = {"payment": payment, **paid} if payment else {}
+            return self.grant(spec["cycles"], "pack", note=f"{spec['label']} pack", pack=pack, price=spec["price"],
+                              currency=CURRENCY, **extra)
+
+    def bought_with(self, payment: str) -> dict | None:
+        """The grant a payment (Checkout Session or payment intent id) added, if it did."""
+        return next((e for e in self.entries() if e.get("kind") == "grant" and payment
+                     and payment in (e.get("payment"), e.get("payment_intent"))), None)
+
+    def revoke(self, grant_id: str, share: float, why: str, **extra) -> dict | None:
+        """Take back ``share`` of a bought grant's cycles (a refund or dispute): as much of it as is not spent.
+
+        Shares add up across calls (a second partial refund takes back the difference), and nothing is
+        taken back twice. Spent cycles are not clawed from other grants: the balance never goes below zero.
+        """
+        with self.lock:
+            grant = next((g for g in self.grants() if g["id"] == grant_id), None)
+            if grant is None:
+                return None
+            taken = sum(e["draws"].get(grant_id, 0) for e in self.entries() if e.get("kind") == "revoke")
+            wanted = math.floor(grant["cycles"] * min(1.0, max(0.0, share))) - taken
+            n = min(wanted, grant["left"])
+            if n <= 0:
+                return None
+            return self._write({"kind": "revoke", "id": uuid.uuid4().hex[:12], "cycles": n, "draws": {grant_id: n},
+                                "why": why, "of": grant_id, **extra})
 
     # -- requests -------------------------------------------------------------------
 

@@ -252,6 +252,7 @@ per-request usage taken from the SDK's running totals, the live meter and pause 
 "Carry on" button, the cycles pill and wallet sheet, estimates as you type, project cycles, size class and
 "where it went" split, cycles in the history list, and the admin dashboard's cycles section.
 
-Not built yet: real payments (`Wallet.buy` grants directly), outcome rewards, the automatic 50% refund when the
+Real payments are built: Stripe Checkout, in pounds (`payments.py`, `deploy/PAYMENTS.md`).
+Not built yet: outcome rewards, the automatic 50% refund when the
 agent cannot make something work (an admin can refund by hand through `Wallet.refund`), the share page's
 cycles and remix estimate, and the model-change simulator.

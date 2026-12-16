@@ -201,7 +201,9 @@ function row(p) {
       const lines = log.map(e => e.request !== undefined
         ? `${e.at}  $${(e.cost || 0).toFixed(3)}${e.cycles !== undefined ? "  " + e.cycles + " cycles" : ""}  ${e.seconds}s  ${e.paused ? "PAUSED  " : ""}${e.failed ? "FAILED  " : ""}${e.request}`
         : `${e.at}  ${e.grant !== undefined ? "granted " + e.grant + (e.by ? " by " + e.by : "")
-                     : "bought " + (e.pack ? e.pack + " (" + e.cycles + " cycles) for " : "") + "$" + e.top_up}`);
+                     : (e.taken_back ? "took back " + e.taken_back + " cycles (" + e.why + ")"
+                        : "bought " + (e.pack ? e.pack + " (" + e.cycles + " cycles) for " : "") + (e.currency === "gbp" ? "\u00a3" : "$") + e.top_up
+                          + (e.payment ? "  " + e.payment : ""))}`);
       logCell.replaceChildren(el("pre", "", lines.length ? lines.join("\n") : "Nothing yet."));
       logRow.hidden = false;
     } catch (err) { notice(err.message); }
@@ -236,6 +238,7 @@ const NS = "http://www.w3.org/2000/svg";
 const svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
 const num = v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e4 ? Math.round(v / 1e3) + "k" : v >= 1e3 ? (v / 1e3).toFixed(1) + "k" : String(Math.round(v * 100) / 100);
 const dollars = v => "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+const pounds = v => "\u00a3" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 const hrs = v => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + " h";
 const MODEL_COLOURS = { Sonnet: "var(--s1)", Haiku: "var(--s2)", Opus: "var(--s3)" };   // fixed per model, never by rank
 const rolling = (values, n) => values.map((_, i) => { const w = values.slice(Math.max(0, i - n + 1), i + 1); return w.reduce((a, b) => a + b, 0) / n; });
@@ -387,8 +390,8 @@ function cyclesPart(p) {
   simulate(p);
   $("packRows").replaceChildren(...p.packs.map(x => {
     const tr = el("tr");
-    tr.append(el("td", "", x.label), el("td", "num", k(x.cycles)), el("td", "num", dollars(x.price)), el("td", "num", dollars(x.fee)),
-              el("td", "num", dollars(x.cost)), el("td", "num", dollars(x.margin) + " (" + Math.round(100 * x.margin_share) + "%)"),
+    tr.append(el("td", "", x.label), el("td", "num", k(x.cycles)), el("td", "num", pounds(x.price)), el("td", "num", pounds(x.fee)),
+              el("td", "num", pounds(x.cost)), el("td", "num", pounds(x.margin) + " (" + Math.round(100 * x.margin_share) + "%)"),
               el("td", "num", x.sold));
     return tr;
   }));

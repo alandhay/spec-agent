@@ -28,14 +28,26 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import admin, credits, settings
+from . import admin, credits, mcp, payments, settings
 from . import bench as workbench
-from . import mcp
 from .backup import Backup
-from .share import CONTENT_TYPES, ensure_player
 from .projects import SOURCE_TYPES
-from .workspaces import (DOWNLOADS, IMAGES, RUN_ID, SHARES, WORKSPACES, Refused, Workspace, log_entry,
-                         running_requests, wallet, wallet_of)
+from .share import CONTENT_TYPES, ensure_player
+from .workspaces import (
+    DOWNLOADS,
+    IMAGES,
+    RUN_ID,
+    SHARES,
+    WORKSPACES,
+    Refused,
+    Workspace,
+    apply_payment_event,
+    buyer_of,
+    log_entry,
+    running_requests,
+    wallet,
+    wallet_of,
+)
 
 STATIC = Path(__file__).resolve().parent / "static"
 PAGE_FILES = {"app.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8"}
@@ -130,7 +142,31 @@ def _janitor() -> None:
             in_use()                        # agents at work, or a page open: the service stays up
         for ws in list(WORKSPACES.values()):
             ws.tidy(time.time())
+        take_payments()
         BACKUP.sync()
+
+
+INBOX = payments.Inbox(settings.BUCKET)
+
+
+def _payment(event: dict) -> None:
+    """Apply one event from Stripe, with its buyer's ledger brought back from S3 first if this machine lacks it."""
+    person = buyer_of(event)
+    if person:
+        BACKUP.restore(person)
+    apply_payment_event(event)
+
+
+def take_payments() -> int:
+    """Apply what the webhook Lambda left in the bucket (purchases, refunds, disputes) since last time."""
+    if not settings.POOL or not settings.BUCKET:
+        return 0
+    INBOX.bucket = settings.BUCKET
+    try:
+        return INBOX.take(_payment)
+    except Exception as exc:                # S3 unreachable: try again next minute
+        print(f"payments: the inbox could not be read: {exc}", flush=True)
+        return 0
 
 
 # -- sign-in ------------------------------------------------------------------
@@ -195,6 +231,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, code: int, data) -> None:
         self._send(code, json.dumps(data).encode(), "application/json")
+
+    def _back(self) -> str:
+        return back_to(self.headers.get("Origin", ""))
 
     def _workspace(self) -> Workspace | None:
         """The caller's workbench; None (after answering 401) if they are not signed in."""
@@ -540,7 +579,14 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/topup":
                 if not ws.hosted or body.get("pack") not in credits.PACKS:
                     raise Refused("There is no such pack.")
-                ws.top_up(body["pack"])
+                url = ws.top_up(body["pack"], self._back())
+                if url:
+                    reply["url"] = url
+                reply["budget"] = ws.budget()
+            elif path == "/api/topup/confirm":
+                if not ws.hosted:
+                    raise Refused("There is no such payment.")
+                reply["added"] = ws.confirm_payment(str(body.get("session", "")))
                 reply["budget"] = ws.budget()
             else:
                 return self._json(404, {"error": "not found"})
@@ -549,7 +595,25 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, reply)
 
 
+def back_to(origin: str) -> str:
+    """Where Stripe sends a buyer back to: the site's address they came from (the Origin of their request),
+    if it is one of the site's own names; else settings.PUBLIC_URL."""
+    parts = urllib.parse.urlsplit(origin or "")
+    public = urllib.parse.urlsplit(settings.PUBLIC_URL)
+    if parts.scheme == "https" and parts.hostname and not parts.path.strip("/") and (
+            parts.netloc.lower() == public.netloc.lower() or parts.hostname.lower() in settings.HOSTS):
+        return f"https://{parts.netloc.lower()}"
+    if parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost") and not settings.POOL:
+        return f"http://{parts.netloc}"
+    return settings.PUBLIC_URL or f"http://127.0.0.1:{_port}"
+
+
+_port = 8766
+
+
 def serve(port: int = 8766, host: str = "127.0.0.1") -> None:
+    global _port
+    _port = port
     if BACKUP.bucket:
         print(f"backup: {BACKUP.restore_all()} records brought back from S3", flush=True)
     server = ThreadingHTTPServer((host, port), Handler)

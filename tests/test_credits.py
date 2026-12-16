@@ -209,7 +209,9 @@ def test_pricing_shows_markup_owed_and_given(tmp_path, monkeypatch):
     assert p["given"]["welcome"] == credits.WELCOME
     assert p["bought"]["revenue"] == 10 and p["bought"]["packs"] == {"C30": 1}
     c30 = next(x for x in p["packs"] if x["id"] == "C30")
-    assert c30["fee"] == 0.59 and c30["cost"] == pytest.approx(3.33, abs=0.01)
+    # In £: Stripe UK's 2% + 20p of £10, and 1,000 cycles' model time ($3.33) at $1.27 to the pound.
+    assert c30["fee"] == 0.40 and c30["cost"] == pytest.approx(2.62, abs=0.01)
+    assert c30["margin"] == pytest.approx(10 - 0.40 - 2.62, abs=0.01)
 
 
 def test_a_share_page_says_how_it_was_built():

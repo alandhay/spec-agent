@@ -737,9 +737,14 @@ function drawWallet(w, history) {
   if (!$("packs").childElementCount && w.buy !== false) {
     for (const pack of w.packs) {
       const b = el("button", "pack");
-      b.append(el("b", "", pack.label + "  ·  $" + pack.price), el("span", "", fmt(pack.cycles) + " cycles"), el("small", "", pack.note));
+      b.append(el("b", "", pack.label + "  ·  \u00a3" + pack.price), el("span", "", fmt(pack.cycles) + " cycles"), el("small", "", pack.note));
       b.onclick = async () => {
-        try { showBudget((await post("/api/topup", { pack: pack.id })).budget); openWallet(); } catch (err) { tell(err); }
+        try {
+          b.disabled = true;
+          const reply = await post("/api/topup", { pack: pack.id });
+          if (reply.url) { location.href = reply.url; return; }      // Stripe's payment page; it sends us back to ?paid=
+          showBudget(reply.budget); openWallet();
+        } catch (err) { tell(err); } finally { b.disabled = false; }
       };
       $("packs").append(b);
     }
@@ -747,10 +752,12 @@ function drawWallet(w, history) {
   if (!history) return;
   const words = { welcome: "Welcome", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
                   carried: "Carried over" };
+  const takenBack = { refunded: "Taken back: payment refunded", disputed: "Taken back: payment disputed" };
   $("ledger").replaceChildren(...history.filter(e => e.kind !== "opened").slice(0, 30).map(e => {
     const row = el("div"), what = el("span");
     const plus = e.kind === "grant" || e.kind === "refund";
     what.append(e.kind === "charge" ? (e.request || "A request") : e.kind === "refund" ? "Refund: " + (e.why || "")
+                : e.kind === "revoke" ? takenBack[e.why] || "Taken back"
                 : e.note || words[e.source] || "Cycles", el("small", "", new Date(e.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })));
     row.append(what, el("span", plus ? "plus" : "minus", (plus ? "+" : "−") + fmt(e.cycles)));
     return row;
@@ -1296,5 +1303,20 @@ async function start() {
   if (auth) await awake();
   showEmpty();
   follow(); screen(); loadRail();
+  paidFor();
+}
+
+// Back from Stripe's payment page: ?paid=<session> (ask the server to check it with Stripe and add the
+// cycles; the webhook adds them anyway if this page never comes back) or ?unpaid=1 (gave up).
+async function paidFor() {
+  const query = new URLSearchParams(location.search), session = query.get("paid");
+  if (!session && !query.has("unpaid")) return;
+  history.replaceState(null, "", "/");
+  if (!session) return;
+  try {
+    const reply = await post("/api/topup/confirm", { session });
+    showBudget(reply.budget);
+    await openWallet();
+  } catch (err) { tell(err); }
 }
 start();
