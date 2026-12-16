@@ -48,3 +48,5 @@ jobs:
         env:
           SPECDEV_SANDBOX: "1"
         run: python deploy/smoke.py
+      - name: Eval tasks pass with their reference solutions (no agent)
+        run: python -m specdev.evals --reference

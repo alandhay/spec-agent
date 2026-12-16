@@ -1,0 +1,145 @@
+"""Run the eval suite: see specdev/evals/__init__.py.
+
+    python -m specdev.evals [TASK ...] [--repeat N] [--reference] [--timeout SECONDS] [--out DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from .. import credits
+from ..bench import ROOT, Bench, BenchError
+from . import cycles_of, load, score, summarise, table
+
+
+def verify(task, bench: Bench) -> tuple[list[str], str]:
+    """Run the project's program on a clean emulator and check it: (problems, what the screen showed)."""
+    file = task.check.get("file")
+    if not file:
+        sources = sorted(p.name for p in bench.programs.glob("*.bas"))
+        file = sources[0] if len(sources) == 1 else bench.last_run if (bench.last_run or "").endswith(".bas") else None
+    if not file:
+        return ["no program to run (expected one .bas file)"], ""
+    try:
+        output = bench.run(file, task.wait, task.check.get("code"))
+    except BenchError as exc:
+        return [f"could not run {file}: {exc}"], ""
+    return score(task.check, output), output
+
+
+def run_reference(task, folder: Path) -> dict:
+    """Check a task's reference solution, without the agent: is the check itself right?"""
+    programs = folder / "programs"
+    programs.mkdir(parents=True)
+    for name, text in {**task.files, **task.reference}.items():
+        (programs / name).write_text(text, encoding="utf-8")
+    bench = Bench(programs, home=folder)
+    started = time.monotonic()
+    try:
+        problems = []
+        for asm in sorted(programs.glob("*.asm")):
+            try:
+                bench.assemble(asm.name)
+            except BenchError as exc:
+                problems.append(f"could not assemble {asm.name}: {exc}")
+        if not problems:
+            problems, output = verify(task, bench)
+        else:
+            output = ""
+    finally:
+        bench.close()
+    return {"task": task.id, "kind": task.kind, "reference": True, "passed": not problems, "problems": problems,
+            "seconds": round(time.monotonic() - started, 1), "screen": output}
+
+
+def run_agent(task, folder: Path, timeout: float) -> dict:
+    """Give the task to the agent, as the workbench does, then check what it made."""
+    from ..agent import Session  # needs claude-agent-sdk and a Claude Code login
+
+    programs = folder / "programs"
+    programs.mkdir(parents=True)
+    for name, text in task.files.items():
+        (programs / name).write_text(text, encoding="utf-8")
+    bench = Bench(programs, home=folder)
+    records: list[dict] = []
+    session = Session(bench, price=lambda models: credits.card().cycles(models), on_done=records.append)
+    started = time.monotonic()
+    try:
+        session.send(task.prompt)
+        seen = 0
+        while session.running and time.monotonic() - started < timeout:
+            seen = session.wait_change(seen, 5)
+        timed_out = session.running
+        if timed_out:
+            session.stop()
+            deadline = time.monotonic() + 60
+            while session.running and time.monotonic() < deadline:
+                seen = session.wait_change(seen, 5)
+        seconds = round(time.monotonic() - started, 1)
+        session.close()
+        record = records[-1] if records else {}
+        problems, output = verify(task, bench)
+        if timed_out:
+            problems.insert(0, f"the agent was still working after {timeout:.0f} s")
+        errors = [e["text"] for e in session.events if e.get("kind") == "error"]
+    finally:
+        bench.close()
+    return {"task": task.id, "kind": task.kind, "passed": not problems, "problems": problems,
+            "cycles": cycles_of(record) if record else None, "usd": record.get("cost"),
+            "seconds": seconds, "calls": record.get("calls"), "tools": record.get("tools"),
+            "tokens": record.get("tokens"), "card": credits.card().version, "errors": errors,
+            "unfinished": bool(record.get("unfinished")), "screen": output,
+            "files": sorted(p.name for p in programs.iterdir() if p.is_file())}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m specdev.evals", description="Run the agent eval suite.")
+    parser.add_argument("tasks", nargs="*", help="task ids (default: all)")
+    parser.add_argument("--repeat", type=int, default=1, help="runs of each task (the agent varies)")
+    parser.add_argument("--reference", action="store_true", help="check the reference solutions; no agent, no cost")
+    parser.add_argument("--timeout", type=float, default=900, help="seconds the agent may take on a task")
+    parser.add_argument("--out", type=Path, default=ROOT / "data" / "evals", help="where results are written")
+    parser.add_argument("--keep", action="store_true", help="keep each run's folder (printed)")
+    args = parser.parse_args(argv)
+
+    tasks = load()
+    if args.tasks:
+        unknown = set(args.tasks) - {t.id for t in tasks}
+        if unknown:
+            parser.error(f"no such task: {', '.join(sorted(unknown))}")
+        tasks = [t for t in tasks if t.id in args.tasks]
+    args.out.mkdir(parents=True, exist_ok=True)
+    log = args.out / f"results-{time.strftime('%Y%m%d-%H%M%S')}{'-reference' if args.reference else ''}.jsonl"
+    results = []
+    for task in tasks:
+        for n in range(1 if args.reference else args.repeat):
+            folder = Path(tempfile.mkdtemp(prefix=f"eval-{task.id}-"))
+            result = run_reference(task, folder) if args.reference else run_agent(task, folder, args.timeout)
+            result["run"] = n + 1
+            results.append(result)
+            with open(log, "a", encoding="utf-8") as out:
+                out.write(json.dumps(result) + "\n")
+            mark = "pass" if result["passed"] else "FAIL"
+            cost = f"  {result['cycles']} cycles" if result.get("cycles") is not None else ""
+            print(f"{mark} {task.id} #{n + 1}  {result['seconds']} s{cost}"
+                  + "".join(f"\n     {p}" for p in result["problems"]) + (f"\n     kept in {folder}" if args.keep else ""),
+                  flush=True)
+            if not result["passed"] and args.reference:
+                print(result["screen"], flush=True)
+            if not args.keep:
+                import shutil
+
+                shutil.rmtree(folder, ignore_errors=True)
+    print()
+    print(table(summarise(results)))
+    print(f"\nresults: {log}")
+    return 0 if all(r["passed"] for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

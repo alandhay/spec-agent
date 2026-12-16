@@ -1,0 +1,184 @@
+[
+  {
+    "id": "hello",
+    "kind": "tweak",
+    "prompt": "Write a program that prints HELLO SPECTRUM in yellow ink on blue paper near the middle of the screen, then stops.",
+    "check": {
+      "report": "0 OK",
+      "text": [
+        "HELLO SPECTRUM"
+      ]
+    },
+    "reference": {
+      "hello.bas": "10 BORDER 1: PAPER 1: INK 6: CLS\n20 PRINT AT 10,9;\"HELLO SPECTRUM\"\n"
+    }
+  },
+  {
+    "id": "times-table",
+    "kind": "program",
+    "prompt": "Write a program that prints the 7 times table from 1 to 12, one line each, in the form 3 x 7 = 21, then stops.",
+    "check": {
+      "report": "0 OK",
+      "text": [
+        "1 x 7 = 7",
+        "7 x 7 = 49",
+        "12 x 7 = 84"
+      ]
+    },
+    "reference": {
+      "table.bas": "10 FOR n=1 TO 12\n20 PRINT n;\" x 7 = \";n*7\n30 NEXT n\n"
+    }
+  },
+  {
+    "id": "fizzbuzz",
+    "kind": "program",
+    "prompt": "Write FizzBuzz for the numbers 1 to 20: one per line, Fizz for multiples of 3, Buzz for multiples of 5, FizzBuzz for both. Then stop.",
+    "check": {
+      "report": "0 OK",
+      "text": [
+        "Fizz",
+        "Buzz",
+        "FizzBuzz",
+        "14",
+        "19"
+      ],
+      "no_row": [
+        "15",
+        "3",
+        "5"
+      ]
+    },
+    "reference": {
+      "fizzbuzz.bas": "10 FOR n=1 TO 20\n20 LET f$=\"\"\n30 IF n-3*INT (n/3)=0 THEN LET f$=\"Fizz\"\n40 IF n-5*INT (n/5)=0 THEN LET f$=f$+\"Buzz\"\n50 IF f$=\"\" THEN PRINT n: GO TO 70\n60 PRINT f$\n70 NEXT n\n"
+    }
+  },
+  {
+    "id": "primes",
+    "kind": "program",
+    "prompt": "Write a program that prints the prime numbers below 100, separated by single spaces, starting at the top left, then stops.",
+    "check": {
+      "report": "0 OK",
+      "text": [
+        "2 3 5 7 11",
+        "89 97"
+      ]
+    },
+    "reference": {
+      "primes.bas": "10 FOR n=2 TO 99\n20 FOR d=2 TO n-1\n30 IF d*d>n THEN GO TO 50\n40 IF n-d*INT (n/d)=0 THEN GO TO 60\n45 NEXT d\n50 PRINT n;\" \";\n60 NEXT n\n"
+    }
+  },
+  {
+    "id": "reverse",
+    "kind": "program",
+    "prompt": "Write a program that sets a string to SPECTRUM and prints it backwards, letter by letter, on one line, then stops.",
+    "check": {
+      "report": "0 OK",
+      "text": [
+        "MURTCEPS"
+      ]
+    },
+    "reference": {
+      "reverse.bas": "10 LET a$=\"SPECTRUM\"\n20 FOR i=LEN a$ TO 1 STEP -1\n30 PRINT a$(i);\n40 NEXT i\n"
+    }
+  },
+  {
+    "id": "fix-total",
+    "kind": "fix",
+    "prompt": "total.bas should add up the numbers 1 to 10 and print TOTAL 55, but it stops with an error. Fix it.",
+    "files": {
+      "total.bas": "10 LET total=0\n20 FOR n=1 TO 10\n30 LET total=totl+n\n40 NEXT n\n50 PRINT \"TOTAL \";total\n"
+    },
+    "check": {
+      "file": "total.bas",
+      "report": "0 OK",
+      "text": [
+        "TOTAL 55"
+      ]
+    },
+    "reference": {
+      "total.bas": "10 LET total=0\n20 FOR n=1 TO 10\n30 LET total=total+n\n40 NEXT n\n50 PRINT \"TOTAL \";total\n"
+    }
+  },
+  {
+    "id": "fix-frame",
+    "kind": "fix",
+    "prompt": "frame.bas should draw a rectangle around the edge of the screen and then print DONE, but it stops with an Integer out of range report. Fix it.",
+    "files": {
+      "frame.bas": "10 PLOT 0,0\n20 DRAW 256,0\n30 DRAW 0,176\n40 DRAW -256,0\n50 DRAW 0,-176\n60 PRINT AT 10,14;\"DONE\"\n"
+    },
+    "check": {
+      "file": "frame.bas",
+      "report": "0 OK",
+      "text": [
+        "DONE"
+      ]
+    },
+    "reference": {
+      "frame.bas": "10 PLOT 0,0\n20 DRAW 255,0\n30 DRAW 0,175\n40 DRAW -255,0\n50 DRAW 0,-175\n60 PRINT AT 10,14;\"DONE\"\n"
+    }
+  },
+  {
+    "id": "add-squares",
+    "kind": "feature",
+    "prompt": "Change count.bas so that after each number it also prints its square, in the form 4 squared is 16.",
+    "files": {
+      "count.bas": "10 FOR n=1 TO 5\n20 PRINT n\n30 NEXT n\n"
+    },
+    "check": {
+      "file": "count.bas",
+      "report": "0 OK",
+      "text": [
+        "1 squared is 1",
+        "5 squared is 25"
+      ]
+    },
+    "reference": {
+      "count.bas": "10 FOR n=1 TO 5\n20 PRINT n;\" squared is \";n*n\n30 NEXT n\n"
+    }
+  },
+  {
+    "id": "udg",
+    "kind": "feature",
+    "prompt": "Write a program that defines a user-defined graphic of a smiling face, prints it ten times across the top row, prints READY on the row below, then stops.",
+    "check": {
+      "report": "0 OK",
+      "text": [
+        "READY"
+      ]
+    },
+    "reference": {
+      "smile.bas": "10 FOR i=0 TO 7: READ b: POKE USR \"a\"+i,b: NEXT i\n20 FOR i=0 TO 9: PRINT AT 0,i;\"\\a\";: NEXT i\n30 PRINT AT 1,0;\"READY\"\n40 DATA 60,66,165,129,165,153,66,60\n"
+    }
+  },
+  {
+    "id": "machine-code-add",
+    "kind": "program",
+    "prompt": "Write a Z80 routine in add.asm, assembled at 32768, that returns 1234 + 4321 in BC, and a BASIC loader add.bas that loads it and prints the result of USR 32768. Check it on the emulator.",
+    "check": {
+      "file": "add.bas",
+      "code": [
+        "add.bin@32768"
+      ],
+      "report": "0 OK",
+      "text": [
+        "5555"
+      ]
+    },
+    "reference": {
+      "add.asm": "    org 32768\n    ld hl,1234\n    ld de,4321\n    add hl,de\n    ld b,h\n    ld c,l\n    ret\n",
+      "add.bas": "10 CLEAR 32767\n20 LOAD \"\" CODE\n30 PRINT USR 32768\n"
+    }
+  },
+  {
+    "id": "bouncing-ball",
+    "kind": "program",
+    "prompt": "Write a program where a ball (the letter O) bounces around the screen forever, changing direction at the edges.",
+    "check": {
+      "report": null,
+      "wait": 20
+    },
+    "reference": {
+      "ball.bas": "10 LET x=0: LET y=0: LET dx=1: LET dy=1\n20 PRINT AT y,x;\"O\"\n30 PAUSE 2\n40 PRINT AT y,x;\" \"\n50 IF x+dx<0 OR x+dx>31 THEN LET dx=-dx\n60 IF y+dy<0 OR y+dy>21 THEN LET dy=-dy\n70 LET x=x+dx: LET y=y+dy\n80 GO TO 20\n"
+    }
+  }
+]
