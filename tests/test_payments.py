@@ -96,6 +96,13 @@ def test_paid_pack_needs_a_paid_session_for_a_pack_at_its_price():
     assert payments.paid_pack({"object": "charge", "id": "ch_1"}) is None
 
 
+def test_a_buyer_paying_in_their_own_currency_still_gets_the_pack():
+    # Adaptive Pricing (on by default): a buyer in France paid €6.20 for the £5 C15 (sandbox, 2026-12-16).
+    # The session stays in pounds; what they paid in euros is only in presentment_details.
+    paid_in_euros = session(pack="C15", presentment_details={"presentment_amount": 620, "presentment_currency": "eur"})
+    assert payments.paid_pack(paid_in_euros) == (PERSON, "C15")
+
+
 def test_checkout_asks_for_the_pack_in_pounds_tagged_with_the_person(stripe):
     made = payments.stripe().checkout(PERSON, "alice@example.com", "C60", "https://numbertoobig.com")
     assert made["url"].startswith("https://checkout.stripe.com/")
