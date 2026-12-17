@@ -24,6 +24,18 @@ Parameters:
   Port:
     Type: Number
     Default: 8766
+  Aliases:
+    # The site's own host names (registered in Route 53), served by the distribution alongside its
+    # cloudfront.net name. Empty: the cloudfront.net name only.
+    Type: CommaDelimitedList
+    Default: ""
+  CertificateArn:
+    Description: ACM certificate (us-east-1) covering every name in Aliases. Needed when Aliases is set.
+    Type: String
+    Default: ""
+
+Conditions:
+  HasAliases: !Not [!Equals [!Ref CertificateArn, ""]]
 
 Resources:
   Bucket:                               # the page (site/), code bundles and the copy of users' programs
@@ -262,6 +274,11 @@ Resources:
         HttpVersion: http2and3
         PriceClass: PriceClass_100
         DefaultRootObject: index.html
+        Aliases: !If [HasAliases, !Ref Aliases, !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasAliases
+          - { AcmCertificateArn: !Ref CertificateArn, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021 }
+          - { CloudFrontDefaultCertificate: true }
         Origins:
           - Id: site
             DomainName: !GetAtt Bucket.RegionalDomainName
@@ -347,8 +364,23 @@ Resources:
       SupportedIdentityProviders: [COGNITO]
       # The admin flow needs AWS credentials; it is how deploy/check.sh signs a test person in.
       ExplicitAuthFlows: [ALLOW_ADMIN_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH, ALLOW_USER_SRP_AUTH]
-      CallbackURLs: [!Sub "https://${Distribution.DomainName}/"]
-      LogoutURLs: [!Sub "https://${Distribution.DomainName}/"]
+      # The page signs in back to whichever host it was opened on (location.origin), so every name is listed.
+      CallbackURLs: !If
+        - HasAliases
+        - !Split
+          - ","
+          - !Sub
+            - "https://${Distribution.DomainName}/,https://${Names}/"
+            - Names: !Join ["/,https://", !Ref Aliases]
+        - [!Sub "https://${Distribution.DomainName}/"]
+      LogoutURLs: !If
+        - HasAliases
+        - !Split
+          - ","
+          - !Sub
+            - "https://${Distribution.DomainName}/,https://${Names}/"
+            - Names: !Join ["/,https://", !Ref Aliases]
+        - [!Sub "https://${Distribution.DomainName}/"]
       IdTokenValidity: 24
       AccessTokenValidity: 24
       RefreshTokenValidity: 30

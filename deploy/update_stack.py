@@ -1,6 +1,7 @@
 """Bring the specdev stack up to date with deploy/specdev.yaml, without ever replacing anything.
 
     python deploy/update_stack.py
+    python deploy/update_stack.py Aliases=a.com,www.a.com CertificateArn=arn:...   # set parameters
 
 It makes a change set (keeping every parameter, and the image the instance already runs), and
 applies it only if every change is an in-place modification. If anything would be added,
@@ -23,12 +24,19 @@ def cfn(*args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
+    given = dict(a.split("=", 1) for a in argv)
     out = outputs()
     image = json.loads(aws("ec2", "describe-instances", "--instance-ids", out["InstanceId"]))
     image = image["Reservations"][0]["Instances"][0]["ImageId"]
     name = "update-" + time.strftime("%Y%m%d-%H%M%S")
-    keep = [f"ParameterKey={k},UsePreviousValue=true" for k in ("Subnet", "Vpc", "CloudFrontPrefixList", "InstanceType", "Port")]
+    stack = json.loads(aws("cloudformation", "describe-stacks", "--stack-name", STACK))["Stacks"][0]
+    existing = {p["ParameterKey"] for p in stack.get("Parameters", [])}
+    keep = [f"ParameterKey={k},UsePreviousValue=true" for k in
+            ("Subnet", "Vpc", "CloudFrontPrefixList", "InstanceType", "Port", "Aliases", "CertificateArn")
+            if k in existing and k not in given]
+    # A list value has commas, which the CLI's shorthand would split: escape them.
+    keep += [f"ParameterKey={k},ParameterValue={v.replace(',', chr(92) + ',')}" for k, v in given.items()]
     print(f"making change set {name} (instance image {image})...")
     made = cfn("create-change-set", "--change-set-name", name, "--template-body", "file://deploy/specdev.yaml",
                "--capabilities", "CAPABILITY_IAM", "--parameters", f"ParameterKey=Image,ParameterValue={image}", *keep)
@@ -65,4 +73,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
