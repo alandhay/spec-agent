@@ -82,7 +82,7 @@ function showEmpty() {
 // Each tool call is a row: a coloured bar for its kind, a label, and its result on the right.
 // Consecutive calls share one block; reads of files collapse into one "+N reads" row.
 const BAR = { green: "var(--zx-green)", red: "var(--zx-red)", cyan: "var(--zx-cyan)", yellow: "var(--zx-yellow)",
-              magenta: "var(--zx-magenta)", grey: "#3a3d45", coder: "var(--accent)" };
+              magenta: "var(--zx-magenta)", grey: "var(--idle)", coder: "var(--accent)" };
 const READS = ["Read", "Glob", "Grep"];
 let steps = {}, group = null, readsRow = null, explainNext = null, lastStepLabel = "";
 
@@ -589,7 +589,7 @@ function showTip(p, row) {
   if (split.length) {                          // where the project's cycles went, by what the agent was doing
     const total = split.reduce((a, [, v]) => a + v, 0), bar = el("div", "split-bar"), key = el("div", "split-key");
     for (const [k, v] of split) {
-      const [label, colour] = SPLIT[k] || [k, "#6f727b"];
+      const [label, colour] = SPLIT[k] || [k, "var(--faint)"];
       const seg = el("i"); seg.style.flex = String(v); seg.style.background = colour; bar.append(seg);
       const item = el("span", "", label + " " + Math.round(100 * v / total) + "%"); item.style.setProperty("--c", colour); key.append(item);
     }
@@ -711,8 +711,9 @@ $("projectRename").onblur = () => rename(true);
 // free to spend, the bar how much of one request's limit that covers. Click it for the wallet.
 const fmt = n => Math.round(n || 0).toLocaleString();
 const sizeOf = n => n < 100 ? "Sketch" : n < 500 ? "Program" : n < 1500 ? "Game" : "Epic";
-const SPLIT = { writing: ["Writing", "#338ced"], testing: ["Testing on the Spectrum", "#00a888"],
-                debugging: ["Debugging", "#e76624"], assembling: ["Assembling", "#d28e05"], thinking: ["Thinking", "#6f727b"] };
+const SPLIT = { writing: ["Writing", "var(--split-writing)"], testing: ["Testing on the Spectrum", "var(--split-testing)"],
+                debugging: ["Debugging", "var(--split-debugging)"], assembling: ["Assembling", "var(--split-assembling)"],
+                thinking: ["Thinking", "var(--faint)"] };
 function splitText(spent) {
   const total = Object.values(spent || {}).reduce((a, b) => a + b, 0);
   return total ? "Where the cycles went: " + Object.entries(spent).sort((a, b) => b[1] - a[1])
