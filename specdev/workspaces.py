@@ -586,10 +586,11 @@ class Workspace:
         if not self.hosted:
             return None
         today = time.strftime("%Y-%m-%d", time.gmtime())
+        state = subscriptions.read(self.home)
         if self._daily != today:
             self._daily = today
+            self.wallet.comeback(state)     # back after a long while: free cycles again
             self.wallet.daily()
-        state = subscriptions.read(self.home)
         if state:
             self.wallet.allowance(state)
         plan = credits.plan_of(state)

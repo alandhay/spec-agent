@@ -412,3 +412,78 @@ def test_plan_json_survives_a_bad_file(tmp_path):
     assert subscriptions.read(tmp_path) == {}
     (tmp_path / "plan.json").write_text(json.dumps([1]), encoding="utf-8")
     assert subscriptions.read(tmp_path) == {}
+
+
+# -- free cycles: the first months, and again to bring people back ------------------------------------
+
+def months_on(n: int, extra: float = 60) -> float:
+    return credits.add_months(T0, n) + extra
+
+
+@pytest.fixture
+def daily(monkeypatch):
+    monkeypatch.setattr(credits, "DAILY", 30)
+    monkeypatch.setattr(credits, "FREE_MONTHS", 3)
+    monkeypatch.setattr(credits, "COMEBACK_MONTHS", 3)
+
+
+def test_daily_cycles_are_for_the_first_three_months_only(tmp_path, daily):
+    clock = Clock(T0)
+    w = credits.Wallet(tmp_path, now=clock)                    # the welcome opens the free period
+    assert w.free_until() == credits.add_months(T0, 3)
+    clock.t = months_on(2)
+    assert w.daily()["cycles"] == 30 and w.summary()["daily"] == 30
+    clock.t = months_on(3)
+    assert w.daily() is None and w.summary()["daily"] == 0
+
+
+def test_someone_away_three_months_is_welcomed_back_with_another_free_period(tmp_path, daily):
+    clock = Clock(T0)
+    w = credits.Wallet(tmp_path, now=clock)
+    clock.t = months_on(2)
+    w.hold("r", 100)
+    w.settle("r", 50, {"request": "x"})                        # last request: month 2
+    clock.t = months_on(4)
+    assert w.comeback() is None                                # out of the free period, but not away long enough
+    clock.t = months_on(5)
+    back = w.comeback()
+    assert back["cycles"] == credits.WELCOME and back["source"] == "comeback" and back["why"] == "away"
+    assert w.comeback() is None                                # once
+    assert w.daily()["cycles"] == 30
+    assert w.free_until() == pytest.approx(credits.add_months(months_on(5), 3), abs=2)
+
+
+def test_someone_who_keeps_using_it_unpaid_gets_no_more_free_cycles(tmp_path, daily):
+    clock = Clock(T0)
+    w = credits.Wallet(tmp_path, now=clock)
+    w.buy("C30")
+    for month in range(1, 10):
+        clock.t = months_on(month)
+        w.hold("r", 10)
+        w.settle("r", 5, {"request": "x"})
+        assert w.comeback() is None
+    assert w.daily() is None
+
+
+def test_three_months_after_a_plan_ends_free_cycles_come_back(tmp_path, daily):
+    clock = Clock(T0)
+    w = credits.Wallet(tmp_path, now=clock)
+    sub = {**sub_state(anchor=months_on(1), months=4), "status": "canceled"}   # paid months 1-5, then cancelled
+    for month in range(5, 9):
+        clock.t = months_on(month)
+        w.hold("r", 10)
+        w.settle("r", 5, {"request": "x"})                     # still using what they have: not "away"
+    clock.t = months_on(7, 3600)
+    assert w.comeback(sub) is None                             # ended month 5: not three months yet
+    clock.t = months_on(8, 3600)
+    assert w.comeback(sub)["why"] == "plan ended"
+    clock.t = months_on(12, 3600)
+    w.hold("r", 10)
+    w.settle("r", 5, {"request": "x"})
+    assert w.comeback(sub) is None                             # that plan's ending brought them back once already
+
+
+def test_the_page_is_told_when_the_free_period_ends(tmp_path, daily):
+    w = credits.Wallet(tmp_path, now=Clock(T0))
+    assert w.summary()["free_until"] == credits.add_months(T0, 3)
+    assert "3 months" in credits.PLANS["ZX81"]["note"]

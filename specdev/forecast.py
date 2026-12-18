@@ -17,6 +17,7 @@ import math
 PACKS = {"C15": (500, 5), "C30": (1000, 10), "C60": (2100, 20), "C90": (4400, 40)}   # cycles, price (£)
 COST_PER_CYCLE_USD = 0.01 / 3       # rates.json: a cycle is 1¢ at list with a 3x markup -> ⅓¢ of model time
 WELCOME, DAILY = 300, 30            # credits.py: free cycles on sign-up (30 days) and each day
+FREE_MONTHS = 3                     # credits.py: daily cycles only in a person's first months (or after coming back)
 PLANS = {"16K": (600, 5, 50), "48K": (1500, 12, 120), "128K": (3300, 25, 250), "128K+": (7000, 50, 500)}
 #                                   credits.PLANS: cycles a month, £ a month, £ a year
 
@@ -33,6 +34,7 @@ BOUGHT_SPENT = 0.90          # share of bought cycles that get spent (the rest i
 SUBSCRIBERS = 0.02           # of the month's active people, how many have a plan (on top of the pack buyers)
 PLAN_MIX = {"16K": 0.35, "48K": 0.40, "128K": 0.18, "128K+": 0.07}   # share of subscribers on each plan
 ANNUAL_SHARE = 0.20          # of subscribers, how many pay yearly (counted here as a twelfth each month)
+COMEBACKS = 0.03             # of the month's active people, how many are back after 3 months away (a welcome back)
 ALLOWANCE_USED = 0.65        # share of a plan's monthly cycles that get spent (the rest expires)
 CARD = (0.020, 0.20)         # Stripe UK, mixed cards: share + fixed per payment (£). Paddle: (0.05, 0.40)
 VAT_REGISTERED = False       # True: prices include 20% VAT, so a sixth of revenue is the tax man's
@@ -73,7 +75,8 @@ def plan_averages() -> tuple[float, float, float]:
     return revenue, fees, cycles
 
 
-def month(active: float, before: float) -> dict:
+def month(active: float, before: float, fresh: float | None = None) -> dict:
+    """One month's money. ``fresh``: of the active people, how many joined within FREE_MONTHS (default: the new)."""
     price, cycles = pack_averages()
     new = max(0.0, active - RETENTION * before) if before else active
     payers = active * PAYING_SHARE
@@ -86,7 +89,9 @@ def month(active: float, before: float) -> dict:
     fees = packs * (price * CARD[0] + CARD[1]) + subscribers * plan_fees
     to_gbp = COST_PER_CYCLE_USD * USD_TO_GBP
     paid_model = (packs * cycles * BOUGHT_SPENT + subscribers * plan_cycles * ALLOWANCE_USED) * to_gbp
-    free_model = (new * WELCOME * WELCOME_USED + active * DAILY * DAILY_DAYS * DAILY_USED) * to_gbp
+    back = active * COMEBACKS
+    in_free = min(active, (new if fresh is None else fresh) + back * FREE_MONTHS)
+    free_model = ((new + back) * WELCOME * WELCOME_USED + in_free * DAILY * DAILY_DAYS * DAILY_USED) * to_gbp
     kind, aws = server(active)
     costs = vat + fees + paid_model + free_model + aws + FIXED_GBP
     return {"active": active, "new": new, "payers": payers, "subscribers": subscribers, "subs": subs, "revenue": gross, "vat": vat, "fees": fees,
@@ -95,10 +100,14 @@ def month(active: float, before: float) -> dict:
 
 
 def run(start: float, growth: float, months: int) -> list[dict]:
-    rows, before = [], 0.0
+    rows, before, joined = [], 0.0, []
     for m in range(1, months + 1):
         active = start * (1 + growth) ** (m - 1)
-        rows.append({"month": m, **month(active, before)})
+        new = max(0.0, active - RETENTION * before) if before else active
+        joined.append(new)
+        # those who joined in the last FREE_MONTHS and are still here
+        fresh = sum(n * RETENTION ** age for age, n in enumerate(reversed(joined[-FREE_MONTHS:])))
+        rows.append({"month": m, **month(active, before, fresh)})
         before = active
     return rows
 

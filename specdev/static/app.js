@@ -745,6 +745,7 @@ $("projectRename").onblur = () => rename(true);
 // Hosted, each person has a wallet of cycles that requests are paid from (credits.py): the pill shows what is
 // free to spend, the bar how much of one request's limit that covers. Click it for the wallet.
 const fmt = n => Math.round(n || 0).toLocaleString();
+const day = t => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 const sizeOf = n => n < 100 ? "Sketch" : n < 500 ? "Program" : n < 1500 ? "Game" : "Epic";
 const SPLIT = { writing: ["Writing", "var(--split-writing)"], testing: ["Testing on the Spectrum", "var(--split-testing)"],
                 debugging: ["Debugging", "var(--split-debugging)"], assembling: ["Assembling", "var(--split-assembling)"],
@@ -773,7 +774,8 @@ function drawWallet(w, history) {
   facts.push((w.plan_cycles ? fmt(w.plan_cycles) + " from your plan  ·  " : "") + fmt(w.bought) + " bought (never run out)  ·  " + fmt(w.free) + " free");
   if (w.expiring) facts.push(fmt(w.expiring.cycles) + " free cycles go " + new Date(w.expiring.at * 1000)
     .toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
-  facts.push(w.daily + " free cycles every day  ·  a request pauses and asks at " + fmt(w.limit));
+  facts.push((w.daily ? w.daily + " free cycles every day until " + day(w.free_until) + "  ·  " : "") +
+             "a request pauses and asks at " + fmt(w.limit));
   $("walletFacts").replaceChildren(...facts.map(f => el("div", "", f)));
   drawPlans(w);
   $("packs").previousElementSibling.textContent = w.buy === false
@@ -796,7 +798,7 @@ function drawWallet(w, history) {
     }
   }
   if (!history) return;
-  const words = { welcome: "Welcome", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
+  const words = { welcome: "Welcome", comeback: "Welcome back", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
                   carried: "Carried over" };
   const takenBack = { refunded: "Taken back: payment refunded", disputed: "Taken back: payment disputed" };
   $("ledger").replaceChildren(...history.filter(e => e.kind !== "opened").slice(0, 30).map(e => {
@@ -812,7 +814,6 @@ function drawWallet(w, history) {
 // Plans (credits.PLANS): a monthly allowance for a monthly or yearly fee. Picking one goes to Stripe's payment page
 // (or, for someone who pays for one already, to its billing page, where plans are changed and cancelled).
 let billing = "monthly";
-const day = t => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 function drawPlans(w) {
   const mine = w.plan || { plan: "ZX81" };
   $("planBox").hidden = !w.plans || (w.buy === false && mine.plan === "ZX81");
@@ -830,7 +831,7 @@ function drawPlans(w) {
     const b = el("button", "plan" + (p.id === mine.plan ? " mine" : ""));
     const price = p.monthly === 0 ? "Free" : billing === "annual" ? "\u00a3" + p.annual + " a year" : "\u00a3" + p.monthly + " a month";
     b.append(el("b", "", p.label), el("span", "", price),
-             el("span", "", p.cycles ? fmt(p.cycles) + " cycles a month" : fmt(w.daily) + " cycles a day"),
+             el("span", "", p.cycles ? fmt(p.cycles) + " cycles a month" : "free cycles to start"),
              el("small", "", p.note + (p.limit > 500 ? " · requests up to " + fmt(p.limit) : "") +
                              (p.desks > 1 ? " · " + p.desks + " projects at once" : "")));
     if (p.id === mine.plan) b.append(el("span", "tag", "Yours"));

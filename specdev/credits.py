@@ -38,6 +38,12 @@ WELCOME = int(os.environ.get("SPECDEV_WELCOME_CYCLES", "300"))       # a new per
 DAILY = int(os.environ.get("SPECDEV_DAILY_CYCLES", "30"))            # free each day, gone at the end of it
 REQUEST_LIMIT = int(os.environ.get("SPECDEV_REQUEST_LIMIT", "500"))  # a request pauses when it has used this many
 FREE_DAYS = 30                                                       # how long welcome and reward grants last
+# Free cycles (the welcome and the daily ones) are for a person's first FREE_MONTHS. After that they stop, until
+# the person has been away (no requests) for COMEBACK_MONTHS, or their plan ended that long ago: then a welcome
+# back (WELCOME cycles, FREE_DAYS) opens another FREE_MONTHS of daily cycles, to bring them back.
+FREE_MONTHS = int(os.environ.get("SPECDEV_FREE_MONTHS", "3"))
+COMEBACK_MONTHS = int(os.environ.get("SPECDEV_COMEBACK_MONTHS", "3"))
+OPENS_FREE = ("welcome", "comeback", "carried")                     # grants that start a free period
 
 # Cassette lengths: what a person can buy. The price is in pounds (CURRENCY); the bigger packs carry a bonus.
 CURRENCY, SYMBOL = "gbp", "\u00a3"
@@ -55,7 +61,7 @@ PACKS = {
 FREE_PLAN = "ZX81"
 PLANS = {
     "ZX81": {"label": "ZX81", "monthly": 0, "annual": 0, "cycles": 0, "limit": REQUEST_LIMIT, "desks": 1,
-             "note": "free: cycles to start with and some every day"},
+             "note": f"free: {WELCOME} cycles to start and {DAILY} a day for your first {FREE_MONTHS} months"},
     "16K": {"label": "16K", "monthly": 5, "annual": 50, "cycles": 600, "limit": REQUEST_LIMIT, "desks": 1,
             "note": "a couple of programs a month"},
     "48K": {"label": "48K", "monthly": 12, "annual": 120, "cycles": 1500, "limit": 1000, "desks": 2,
@@ -316,9 +322,50 @@ class Wallet:
             return self._write({"kind": "grant", "id": uuid.uuid4().hex[:12], "source": source, "cycles": cycles,
                                 "expires": expires, "note": note, **extra})
 
+    @staticmethod
+    def _time(entry: dict) -> float:
+        try:
+            return calendar.timegm(time.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ"))
+        except (KeyError, ValueError):
+            return 0.0
+
+    def free_since(self) -> float | None:
+        """When the person's current free period began: their welcome (or first entry), or their last welcome back."""
+        entries = self.entries()
+        opened = [self._time(e) for e in entries if e.get("kind") == "grant" and e.get("source") in OPENS_FREE]
+        return max(opened) if opened else (self._time(entries[0]) if entries else None)
+
+    def free_until(self) -> float | None:
+        """When the free period ends; None if there is none (no ledger)."""
+        since = self.free_since()
+        return add_months(since, FREE_MONTHS) if since is not None else None
+
+    def comeback(self, sub: dict | None = None) -> dict | None:
+        """A welcome back, once the free period is over, for someone who has made no request for COMEBACK_MONTHS,
+        or whose plan (``sub``, their plan.json) ended that long ago and who has not taken one since. It opens
+        another free period. None when they are not due one."""
+        now = self.now()
+        with self.lock:
+            since = self.free_since()
+            if since is None or now < add_months(since, FREE_MONTHS):
+                return None
+            used = [self._time(e) for e in self.entries() if e.get("kind") == "charge"]
+            away = now >= add_months(max(used + [since]), COMEBACK_MONTHS)
+            ended = float((sub or {}).get("paid_until") or 0)
+            lapsed = (sub and ended > since and plan_of(sub, now)["id"] == FREE_PLAN
+                      and now >= add_months(ended, COMEBACK_MONTHS))
+            if not (away or lapsed):
+                return None
+            return self.grant(WELCOME, "comeback", days=FREE_DAYS, note="Welcome back",
+                              why="away" if away else "plan ended")
+
     def daily(self) -> dict | None:
-        """Today's free cycles, once a day (UTC), lasting until the day ends. Not saved up: unused, they go."""
+        """Today's free cycles, once a day (UTC), lasting until the day ends. Not saved up: unused, they go.
+        Only in a free period (see FREE_MONTHS)."""
         if DAILY <= 0:
+            return None
+        until = self.free_until()
+        if until is None or self.now() >= until:
             return None
         now = self.now()
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
@@ -449,11 +496,13 @@ class Wallet:
             plan = sum(g["left"] for g in usable if g.get("source") == "plan")
             soonest = next((g for g in usable if g.get("expires") is not None), None)
             held = sum(self.holds.values())
+            free_until = self.free_until()
             return {"balance": balance, "available": balance - held, "held": held, "bought": bought,
                     "free": balance - bought - plan, "plan_cycles": plan,
                     "expiring": {"cycles": soonest["left"], "at": soonest["expires"], "source": soonest["source"]}
                     if soonest else None,
-                    "limit": limit, "daily": DAILY,
+                    "limit": limit, "daily": DAILY if free_until and self.now() < free_until else 0,
+                    "free_until": free_until,
                     "packs": [{"id": k, **v} for k, v in PACKS.items()],
                     "plans": [{"id": k, **v} for k, v in PLANS.items()]}
 

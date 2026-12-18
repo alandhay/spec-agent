@@ -210,6 +210,27 @@ you go; subscribers can top up with cassettes too. Named after the machines (`cr
 - **Not built:** model choice and first-in-line when busy, both offered as perks of the bigger plans in the
   proposal; a cap on saved projects.
 
+## 6b. Free cycles: the first three months, and again to bring people back (added 2026-12-18)
+
+The welcome (300 cycles, 30 days) and the daily cycles (30 a day) are for a person's first `FREE_MONTHS` (3).
+After that they stop. They come back as a **welcome back**: another 300 cycles and another three months of
+daily cycles. That happens when either:
+
+- the person has made no request for `COMEBACK_MONTHS` (3), or
+- their plan ended that long ago and they have not taken a plan since.
+
+`Wallet.comeback` checks this once a day, when the person's wallet is looked at (`Workspace.budget`). A plan's
+ending brings someone back once. Being away can bring them back again, but only after another three months
+away. Someone who keeps using the workbench without paying gets no more free cycles after the first three
+months. The free plan (ZX81) says so on its card, and the wallet says when the daily cycles end.
+
+Both lengths are settings (`SPECDEV_FREE_MONTHS`, `SPECDEV_COMEBACK_MONTHS`). People who joined more than three
+months before this went live lose their daily cycles straight away.
+
+The forecast (`python -m specdev.forecast`) hardly changes, because it assumes 60% of people stay each
+month, so most active people are in their first three months anyway. The cut saves money in proportion to
+how long free users stay: the cost of a short stay is the welcome itself.
+
 ## 7. Making cycles feel meaningful: per-project cost you can see
 
 People should come away thinking "this game took 1,240 cycles to build", not "I lost 1,240".
