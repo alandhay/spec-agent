@@ -258,6 +258,8 @@ class FakeStripe:
             return {"data": [price(*found)] if found else []}
         if method == "POST" and path == "/checkout/sessions":
             return {"id": "cs_test_new", "url": "https://checkout.stripe.com/c/pay/cs_test_new"}
+        if path == "/billing_portal/configurations":
+            return {"data": [{"id": "bpc_other", "metadata": {}}, {"id": "bpc_plans", "metadata": {"specdev": "plans"}}]}
         if path == "/billing_portal/sessions":
             return {"url": "https://billing.stripe.com/p/session/x"}
         if path.startswith("/checkout/sessions/"):
@@ -310,7 +312,7 @@ def test_someone_who_pays_already_is_sent_to_the_billing_portal(stripe, tmp_path
     ws = person_ws(home)
     assert ws.subscribe("128K", "monthly", "https://x").startswith("https://billing.stripe.com/")
     assert ws.manage("https://x").startswith("https://billing.stripe.com/")
-    assert stripe.calls[-1][2] == {"customer": "cus_1", "return_url": "https://x/?plan=1"}
+    assert stripe.calls[-1][2] == {"customer": "cus_1", "return_url": "https://x/?plan=1", "configuration": "bpc_plans"}
 
 
 def test_coming_back_from_checkout_starts_the_plan_and_its_cycles(stripe, tmp_path):
@@ -487,3 +489,13 @@ def test_the_page_is_told_when_the_free_period_ends(tmp_path, daily):
     w = credits.Wallet(tmp_path, now=Clock(T0))
     assert w.summary()["free_until"] == credits.add_months(T0, 3)
     assert "3 months" in credits.PLANS["ZX81"]["note"]
+
+
+def test_the_setup_script_wants_every_plan_price():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("stripe_plans", settings.ROOT / "deploy" / "stripe_plans.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    keys = {w["key"] for w in module.wanted()}
+    assert keys == {subscriptions.lookup_key(p, b) for p in credits.PLANS if p != "ZX81" for b in credits.BILLING}
+    assert {w["amount"] for w in module.wanted() if w["key"] == "specdev-48k-year"} == {12000}

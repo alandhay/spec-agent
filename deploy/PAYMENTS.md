@@ -43,35 +43,38 @@ server: whenever the wallet is looked at, Wallet.allowance gives this month's cy
 
 ### Setting plans up
 
-1. **Products and prices.** Make a restricted key with **Products: Write** and **Prices: Write** (test mode). Then:
-   ```
-   python deploy/stripe_plans.py            # see what it would make
-   python deploy/stripe_plans.py --apply    # make it
-   ```
-   It asks for the key, which is used for that run only. It makes a product per plan and a monthly and a yearly price, each with a lookup key such as `specdev-48k-month` or `specdev-128kplus-year`. It is safe to run again. If `PLANS` changes a price, it makes a new price and moves the lookup key to it. Existing subscribers keep the old price until you move them in the dashboard. The server refuses a price whose amount doesn't match `PLANS`.
-2. **The workbench's restricted key** needs these permissions as well as the ones below:
-   - Prices: **Read**
-   - Subscriptions: **Read**
-   - Invoices: **Read**
-   - Customer portal: **Write**
-3. **Billing portal.** In Stripe, go to Settings → Billing → Customer portal and turn on:
-   - cancelling (at the end of the period);
-   - updating the payment method;
-   - invoice history;
-   - switching plans. Add the four products with both prices, set proration to "prorate and invoice immediately", and schedule downgrades for the end of the period.
-4. **Webhook events.** Add these to the webhook endpoint:
-   - `invoice.paid`
-   - `customer.subscription.created`
-   - `customer.subscription.updated`
-   - `customer.subscription.deleted`
+Most of the Stripe side is done by one script, safe to run again. It needs a key that can write products, prices, the portal's configuration and webhook endpoints: in test mode, the account's test secret key (`sk_test_…`, Developers → API keys). It asks for the key and uses it for that run only.
 
-   Then apply `deploy/specdev.yaml` (the `PaymentsHook` Lambda's list of events changed; it is an in-place change, so `python deploy/update_stack.py` will do).
-5. **Try it** with `4242 4242 4242 4242`. Check that:
-   - the plan and its cycles arrive on return;
-   - Stripe's test clocks move a month on and the next allowance arrives;
-   - an upgrade in the portal adds the difference;
-   - a cancel shows "ends" in the wallet;
-   - card `4000 0000 0000 0341` (attaches, then fails) gives `past_due` and no new cycles.
+```powershell
+$env:SPECDEV_STACK = "specdev-full"           # the site whose webhook to wire up (nonsenseinbasic.co.uk)
+python deploy/stripe_plans.py                  # see what it would do
+python deploy/stripe_plans.py --apply          # do it
+```
+
+It does three things:
+
+1. **Prices.** It makes a product per plan, with a monthly and a yearly price, each with a lookup key (`specdev-48k-month`, `specdev-128kplus-year`…). If `PLANS` changes a price, it makes a new price and moves the lookup key to it. Existing subscribers keep the old price until you move them in the dashboard. The server refuses a price whose amount doesn't match `PLANS`.
+2. **The billing portal.** It makes a configuration tagged `specdev: plans` (the server uses it for every portal session):
+   - switching between the plans: upgrades now, prorated and invoiced; downgrades and monthly-to-yearly at the end of the period;
+   - cancelling at the end of the period, with a reason;
+   - updating the card;
+   - invoice history.
+3. **The webhook.** It adds every event the workbench takes (packs and plans) to the endpoint at the stack's `PaymentsWebhookUrl`. If no endpoint exists yet, it makes one and puts its signing secret straight into SSM (`/specdev/stripe/webhook-secret`) without showing it.
+
+Then:
+
+- **The workbench's restricted key** (`/specdev/stripe/secret-key`, see below) also needs these, besides the packs' permissions:
+  - Prices: **Read**
+  - Subscriptions: **Read**
+  - Invoices: **Read**
+  - Customer portal: **Write**
+- **Apply the stack** (`deploy/specdev.yaml`). The `PaymentsHook` Lambda's list of events changed. It is an in-place change, so `SPECDEV_STACK=specdev-full python deploy/update_stack.py` will do.
+- **Try it** with `4242 4242 4242 4242`. Check that:
+  - the plan and its cycles arrive on return;
+  - a test clock moving a month on brings the next allowance;
+  - an upgrade in the portal adds the difference;
+  - a cancel shows "ends" in the wallet;
+  - card `4000 0000 0000 0341` (attaches, then fails) gives `past_due` and no new cycles.
 
 The UK's subscription rules in the Digital Markets, Competition and Consumers Act 2024 call for clear pre-contract information, reminders before renewal (especially before a yearly plan renews), an easy way to cancel, and a cooling-off period. Check which have commenced before taking real money. Stripe can email renewal reminders (Settings → Billing → Subscriptions and emails).
 

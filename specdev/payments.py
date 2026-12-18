@@ -172,8 +172,13 @@ class Stripe:
         return session
 
     def portal(self, customer: str, back: str) -> str:
-        """The address of Stripe's billing portal for a customer: change plan, card, cancel, invoices."""
-        found = self._send("POST", "/billing_portal/sessions", {"customer": customer, "return_url": f"{back}/?plan=1"})
+        """The address of Stripe's billing portal for a customer: change plan, card, cancel, invoices. It uses
+        the configuration deploy/stripe_plans.py made for the plans (else the account's default)."""
+        fields = {"customer": customer, "return_url": f"{back}/?plan=1"}
+        configuration = portal_configuration(self)
+        if configuration:
+            fields["configuration"] = configuration
+        found = self._send("POST", "/billing_portal/sessions", fields)
         if not found.get("url"):
             raise PaymentError("Stripe made no billing page.")
         return found["url"]
@@ -184,6 +189,18 @@ class Stripe:
 
     def payment(self, intent_id: str) -> dict:
         return self._send("GET", f"/payment_intents/{urllib.parse.quote(intent_id)}", {})
+
+
+_portal_configuration: dict[str, str] = {}      # key -> configuration id, found once
+
+
+def portal_configuration(client: Stripe) -> str:
+    """The id of the billing portal's configuration for the plans (tagged ``specdev: plans``); "" if none."""
+    if client.key not in _portal_configuration or not _portal_configuration[client.key]:
+        found = client._send("GET", "/billing_portal/configurations", {"active": True, "limit": 100}).get("data") or []
+        _portal_configuration[client.key] = next(
+            (c["id"] for c in found if (c.get("metadata") or {}).get("specdev") == "plans"), "")
+    return _portal_configuration[client.key]
 
 
 def verify(payload: bytes, header: str, secret: str, now: float | None = None) -> dict:
@@ -260,6 +277,7 @@ def forget_key() -> None:
     global _stripe
     with _stripe_lock:
         _stripe = None
+        _portal_configuration.clear()
 
 
 # -- the inbox the webhook Lambda fills ----------------------------------------------------------
