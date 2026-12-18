@@ -43,13 +43,46 @@ from claude_agent_sdk import (
 
 from specbot.errors import SpecbotError
 
-from . import debugger, sandbox
-from .prompts import strip_markers
+from . import debugger, sandbox, settings
+from .prompts import resolve, sections, strip_markers, without_sections
 from .bench import Bench, BenchError
 from .memory import Memory
 
-PROMPT = (Path(__file__).resolve().parent / "prompt.md").read_text(encoding="utf-8")          # the lead
-CODER_PROMPT = strip_markers((Path(__file__).resolve().parent / "coder.md").read_text(encoding="utf-8"))  # its specialist
+HERE = Path(__file__).resolve().parent
+LEAD_SOURCE = (HERE / "prompt.md").read_text(encoding="utf-8")                 # the lead
+CODER_SOURCE = strip_markers((HERE / "coder.md").read_text(encoding="utf-8"))  # its specialist
+FLAGS = ("BRIEF_ONCE", "LEAD_SMALL_JOBS", "TEXT_FIRST", "SLIM_PROMPTS")      # settings that choose a prompt's wording
+# With SLIM_PROMPTS, these parts of the Spectrum reference leave the coder's prompt for the reference tool.
+ON_REQUEST = {"the machine": "The machine", "machine code": "Machine-code practice"}
+
+
+def flags() -> set[str]:
+    """The prompt variants turned on (specdev/settings.py): the names of the prompts' ``when`` blocks."""
+    return {name for name in FLAGS if getattr(settings, name, False)}
+
+
+def lead_prompt() -> str:
+    return resolve(LEAD_SOURCE, flags())
+
+
+def coder_prompt() -> str:
+    text = resolve(CODER_SOURCE, flags())
+    if "SLIM_PROMPTS" in flags():
+        text = without_sections(text, set(ON_REQUEST.values()))
+    return text
+
+
+def reference(topic: str) -> str:
+    """A part of the Spectrum reference (spectrum.md) by topic, for the coder's reference tool."""
+    parts = sections((HERE / "spectrum.md").read_text(encoding="utf-8"))
+    heading = ON_REQUEST.get(topic.strip().lower()) or next(
+        (h for h in parts if h.lower() == topic.strip().lower()), None)
+    if heading not in parts:
+        return f"No such part. Topics: {', '.join(ON_REQUEST)} (and the parts already in your instructions)."
+    return parts[heading]
+
+
+PROMPT, CODER_PROMPT = resolve(LEAD_SOURCE), resolve(CODER_SOURCE)   # as they are with every setting off
 CODER = "spectrum-coder"
 SERVER = "spectrum"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
@@ -61,14 +94,43 @@ _SLEEP = object()
 _CLOSE = object()
 _GENERATIONS = itertools.count(1)   # unique across sessions, so a page that changes to another one starts again
 LIVE_TAIL = 4000                    # characters of a part-written block sent to the page
-THINKING_TOKENS = int(os.environ.get("SPECDEV_THINKING_TOKENS", "4000"))   # 0 = no visible reasoning
+# Reasoning, billed as output. On current models any budget means "think as needed" (adaptive), so this is
+# on/off: 0 turns thinking off. How hard each agent thinks is settings.LEAD_EFFORT / CODER_EFFORT.
+THINKING_TOKENS = int(os.environ.get("SPECDEV_THINKING_TOKENS", "4000"))
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # Intended: only the file tools go through the callback.
 warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
 
+def coder_tools() -> list[str]:
+    """The workbench tools the coder may use (with SLIM_PROMPTS, the reference too)."""
+    return EMULATOR_TOOLS + (["reference"] if settings.SLIM_PROMPTS else [])
+
+
 def _schema(required: list[str], **properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": required}
+
+
+def models() -> tuple[str | None, str | None]:
+    """(the lead's model, the coder's) from the settings. None leaves it to Claude Code: for the lead its own
+    model (ANTHROPIC_MODEL hosted), for the coder the lead's. With only the lead's set, the coder keeps the
+    model both had before (SPECDEV_MODEL, else ANTHROPIC_MODEL), so moving the lead does not move the coder."""
+    both = os.environ.get("SPECDEV_MODEL") or None
+    lead = settings.LEAD_MODEL or both
+    coder = settings.CODER_MODEL or ((both or os.environ.get("ANTHROPIC_MODEL") or None) if settings.LEAD_MODEL else None)
+    return lead, coder
+
+
+def thinking() -> dict:
+    """The thinking options for the agent: off with SPECDEV_THINKING_TOKENS=0, else as before."""
+    if THINKING_TOKENS <= 0:
+        return {"thinking": {"type": "disabled"}}
+    return {"max_thinking_tokens": THINKING_TOKENS}
+
+
+def effort(value: str) -> str | None:
+    return value if value in EFFORTS else None
 
 
 def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None) -> list:
@@ -181,6 +243,16 @@ def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None)
         return await call(bench.debug, args["file"], points, args.get("wait_seconds", 30), args.get("code") or [])
 
     tools = [run_program, read_screen, screenshot, press_keys, play_test, type_text, assemble, debug_program]
+    if settings.SLIM_PROMPTS:
+        @tool("reference",
+              "A part of the ZX Spectrum reference that is not in your instructions: \"the machine\" (memory map, "
+              "screen and attribute layout, ROM routines, sound, the 128K) or \"machine code\" (sjasmplus, loaders, "
+              "calling conventions). Read it before writing machine code or working with the hardware.",
+              _schema(["topic"], topic={"type": "string", "enum": list(ON_REQUEST)}))
+        async def reference_tool(args):
+            return {"content": [{"type": "text", "text": reference(str(args.get("topic", "")))}]}
+
+        tools.append(reference_tool)
     if projects is not None:
         about = {"name": {"type": "string", "description": "A short title, e.g. \"Snake with sound\" (at most 48 characters)"},
                  "summary": {"type": "string", "description": "One or two sentences on what the program is and does, "
@@ -451,10 +523,16 @@ class Session:
         guard, hook = make_guard(self.bench.programs)
         notes = (self.memory.prompt() if self.memory else
                  "\n\n(There is no memory in this conversation: the remember and forget tools are not available.)")
+        lead_model, coder_model = models()
+        coder_extra: dict[str, Any] = {}
+        if coder_model:
+            coder_extra["model"] = coder_model
+        if effort(settings.CODER_EFFORT):
+            coder_extra["effort"] = effort(settings.CODER_EFFORT)
         return ClaudeAgentOptions(
-            system_prompt=PROMPT + notes,
+            system_prompt=lead_prompt() + notes,
             cli_path=self._launcher() if sandbox.enabled() else None,
-            model=os.environ.get("SPECDEV_MODEL") or None,
+            model=lead_model,
             cwd=str(self.bench.programs),
             tools=[*FILE_TOOLS, SUBAGENT_TOOL],
             allowed_tools=[f"mcp__{SERVER}"],
@@ -463,9 +541,9 @@ class Session:
             agents={CODER: AgentDefinition(
                 description="Specialist in ZX Spectrum programming (Sinclair BASIC and Z80) who writes, runs, tests "
                             "and debugs programs on the emulator. Give it a complete brief; it reports back.",
-                prompt=CODER_PROMPT,
-                tools=[*FILE_TOOLS, *(f"mcp__{SERVER}__{name}" for name in EMULATOR_TOOLS)],
-                background=False)},      # the lead waits for its report (in the background its steps never show)
+                prompt=coder_prompt(),
+                tools=[*FILE_TOOLS, *(f"mcp__{SERVER}__{name}" for name in coder_tools())],
+                background=False, **coder_extra)},      # the lead waits for its report (in the background its steps never show)
             forward_subagent_text=True,
             # The coder must finish within the lead's turn: run in the background, its report would come in a
             # turn of its own after this request had already been marked finished.
@@ -474,7 +552,8 @@ class Session:
             hooks={"PreToolUse": [HookMatcher(matcher="|".join(FILE_TOOLS), hooks=[hook])]},
             resume=self._resume,
             include_partial_messages=True,
-            max_thinking_tokens=THINKING_TOKENS or None,
+            **thinking(),
+            **({"effort": effort(settings.LEAD_EFFORT)} if effort(settings.LEAD_EFFORT) else {}),
             mcp_servers={SERVER: server},
             strict_mcp_config=True,
             setting_sources=[],

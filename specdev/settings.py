@@ -31,3 +31,24 @@ ADMINS = {a.strip().lower() for a in os.environ.get("SPECDEV_ADMINS", "").split(
 # There is no payment step yet, so a pack "bought" on the page is free. Only admins may add one
 # (to try the page) unless this is set, e.g. on a test stack where nobody spends real money.
 FREE_PACKS = os.environ.get("SPECDEV_FREE_PACKS", "") == "1"
+
+# -- what a request costs in model tokens (specdev/OPTIMISE.md); unset, each is as it was -----------
+# Reasoning: SPECDEV_THINKING_TOKENS (agent.py) is on/off on current models (0 = off); effort sets how hard
+# each agent thinks when it does: low, medium, high, xhigh or max ("" = the model's default).
+LEAD_EFFORT = os.environ.get("SPECDEV_LEAD_EFFORT", "")
+CODER_EFFORT = os.environ.get("SPECDEV_CODER_EFFORT", "")
+# Models: the lead (talks, briefs) and the coder (writes, runs, debugs). Unset, both are SPECDEV_MODEL or
+# Claude Code's own (ANTHROPIC_MODEL); with only the lead's set, the coder keeps the one both had.
+LEAD_MODEL = os.environ.get("SPECDEV_LEAD_MODEL", "")
+CODER_MODEL = os.environ.get("SPECDEV_CODER_MODEL", "")
+# Fewer fresh coder contexts: the lead briefs the coder once per request, and does small changes itself.
+BRIEF_ONCE = os.environ.get("SPECDEV_BRIEF_ONCE", "") == "1"
+LEAD_SMALL_JOBS = os.environ.get("SPECDEV_LEAD_SMALL_JOBS", "") == "1"
+# Text before pictures: the coder reads the screen as text first and takes screenshots only for colour,
+# layout or graphics; the play_test filmstrip sent to the model has this many frames at this scale.
+TEXT_FIRST = os.environ.get("SPECDEV_TEXT_FIRST", "") == "1"
+FILMSTRIP_FRAMES = int(os.environ.get("SPECDEV_FILMSTRIP_FRAMES", "12"))
+FILMSTRIP_SCALE = float(os.environ.get("SPECDEV_FILMSTRIP_SCALE", "1"))
+# Slimmer prompts: the machine and machine-code reference behind a reference(topic) tool, the tool lists
+# that repeat the tools' own descriptions left out.
+SLIM_PROMPTS = os.environ.get("SPECDEV_SLIM_PROMPTS", "") == "1"
