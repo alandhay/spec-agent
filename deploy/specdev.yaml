@@ -81,6 +81,9 @@ Resources:
               - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt Bucket.Arn
+              - Effect: Allow                 # the Stripe key (specdev/payments.py), put there by hand, never in a file
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/specdev/stripe/secret-key"
               - Effect: Allow                 # the admin page: list, invite, suspend people
                 Action: [cognito-idp:ListUsers, cognito-idp:AdminCreateUser, cognito-idp:AdminDisableUser, cognito-idp:AdminEnableUser]
                 Resource: !GetAtt UserPool.Arn
@@ -225,6 +228,120 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: cloudfront.amazonaws.com
       SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  PaymentsHookRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: payments-hook
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/specdev/stripe/webhook-secret"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${Bucket.Arn}/payments/inbox/*"
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: "*"
+              - Effect: Allow
+                Action: ec2:StartInstances
+                Resource: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}"
+
+  # POST from Stripe (its own address, not through CloudFront: CloudFront cannot sign a POST body for a
+  # Lambda origin). Checks the signature with the webhook secret, leaves the event in the bucket for the
+  # server (specdev/payments.py, Inbox) and starts the instance if it is asleep.
+  PaymentsHook:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 15
+      MemorySize: 256
+      Role: !GetAtt PaymentsHookRole.Arn
+      Environment:
+        Variables:
+          INSTANCE: !Ref Instance
+          BUCKET: !Ref Bucket
+          SECRET: /specdev/stripe/webhook-secret
+      Code:
+        ZipFile: |
+          import base64, hashlib, hmac, json, os, re, time
+          import boto3
+
+          WANTED = {"checkout.session.completed", "checkout.session.async_payment_succeeded",
+                    "charge.refunded", "charge.dispute.created"}
+          s3, ec2, ssm = boto3.client("s3"), boto3.client("ec2"), boto3.client("ssm")
+          secret = None
+
+          def signed(payload, header):
+              global secret
+              if secret is None:
+                  secret = ssm.get_parameter(Name=os.environ["SECRET"], WithDecryption=True)["Parameter"]["Value"].strip()
+              parts = {}
+              for item in (header or "").split(","):
+                  k, _, v = item.strip().partition("=")
+                  parts.setdefault(k, []).append(v)
+              try:
+                  stamp = int(parts["t"][0])
+              except (KeyError, ValueError):
+                  return False
+              expected = hmac.new(secret.encode(), str(stamp).encode() + b"." + payload, hashlib.sha256).hexdigest()
+              return abs(time.time() - stamp) <= 300 and any(hmac.compare_digest(expected, s) for s in parts.get("v1", []))
+
+          def reply(code, text):
+              return {"statusCode": code, "headers": {"Content-Type": "text/plain"}, "body": text}
+
+          def handler(event, context):
+              if event.get("requestContext", {}).get("http", {}).get("method") != "POST":
+                  return reply(405, "POST only")
+              body = event.get("body") or ""
+              payload = base64.b64decode(body) if event.get("isBase64Encoded") else body.encode()
+              headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+              if not signed(payload, headers.get("stripe-signature")):
+                  return reply(400, "bad signature")
+              message = json.loads(payload)
+              if message.get("type") not in WANTED:
+                  return reply(200, "ignored")
+              name = re.sub(r"[^A-Za-z0-9_]", "", message.get("id", "")) or str(time.time_ns())
+              s3.put_object(Bucket=os.environ["BUCKET"], Key="payments/inbox/" + name + ".json", Body=payload,
+                            ContentType="application/json")
+              state = ec2.describe_instances(InstanceIds=[os.environ["INSTANCE"]])["Reservations"][0]["Instances"][0]["State"]["Name"]
+              if state == "stopped":
+                  ec2.start_instances(InstanceIds=[os.environ["INSTANCE"]])
+              return reply(200, "kept")
+
+  PaymentsHookUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt PaymentsHook.Arn
+      AuthType: NONE
+
+  PaymentsHookUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PaymentsHook
+      Action: lambda:InvokeFunctionUrl
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
+  PaymentsHookInvokePermission:            # function URLs need this as well; only through the URL
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PaymentsHook
+      Action: lambda:InvokeFunction
+      Principal: "*"
+      InvokedViaFunctionUrl: true
 
   Profile:
     Type: AWS::IAM::InstanceProfile
@@ -402,3 +519,5 @@ Outputs:
     Value: !Sub "${AWS::StackName}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
   DistributionId:
     Value: !Ref Distribution
+  PaymentsWebhookUrl:                   # give this to Stripe: Developers -> Webhooks -> Add endpoint
+    Value: !GetAtt PaymentsHookUrl.FunctionUrl

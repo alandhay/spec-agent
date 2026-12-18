@@ -122,7 +122,10 @@ def aws(*args: str) -> str:
 
 def outputs() -> dict[str, str]:
     stack = json.loads(aws("cloudformation", "describe-stacks", "--stack-name", STACK))["Stacks"][0]
-    return {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+    out = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+    # The site's own host names (the Aliases parameter, when the stack has one): where Stripe may send buyers back to.
+    out["_Aliases"] = next((p.get("ParameterValue", "") for p in stack.get("Parameters", []) if p["ParameterKey"] == "Aliases"), "")
+    return out
 
 
 def bundle() -> bytes:
@@ -205,6 +208,9 @@ def main() -> int:
         f"SPECDEV_ADMINS={','.join(ADMINS)}",
         f"SPECDEV_STOP_MINUTES={STOP_MINUTES}",
         f"SPECDEV_STARTING_BUDGET={STARTING_BUDGET}",
+        # Packs are on sale once the Stripe key is in this SSM parameter (deploy/PAYMENTS.md); read with the instance's role.
+        "SPECDEV_STRIPE_KEY_PARAM=/specdev/stripe/secret-key",
+        f"SPECDEV_HOSTS={out.get('_Aliases', '')}",
         "CLAUDE_CODE_USE_BEDROCK=1",
         "AWS_REGION=us-east-1",
         f"ANTHROPIC_MODEL={MODEL}",

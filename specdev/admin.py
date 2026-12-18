@@ -407,11 +407,11 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
         c["cycles"], c["cost"] = round(c["cycles"]), round(c["cost"], 4)
     revenue = totals["charged"] * card.cycle_usd
     markup = revenue / totals["cost"] if totals["cost"] else None
-    # A pack's margin: its price, less the card fee, less what its cycles cost us at the markup actually realised.
+    # A pack's margin in £: its price, less the card fee, less what its cycles cost us at the markup actually realised.
     packs = []
     for key, spec in credits.PACKS.items():
         fee = spec["price"] * credits.CARD_FEE[0] + credits.CARD_FEE[1]
-        cost = spec["cycles"] * card.cycle_usd / (markup or card.markup)
+        cost = spec["cycles"] * card.cycle_usd / (markup or card.markup) / credits.USD_PER_GBP   # in £, as the price
         packs.append({"id": key, **spec, "fee": round(fee, 2), "cost": round(cost, 2),
                       "margin": round(spec["price"] - fee - cost, 2),
                       "margin_share": round((spec["price"] - fee - cost) / spec["price"], 3),

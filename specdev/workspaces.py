@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import admin, credits, settings
+from . import admin, credits, payments, settings
 from . import bench as workbench
 from .agent import Session, second_program
 from .memory import Memory
@@ -81,6 +81,86 @@ def log_entry(home: Path, entry: dict) -> None:
         home.mkdir(parents=True, exist_ok=True)
         with open(home / "log.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(entry) + "\n")
+
+
+# -- buying cycles (payments.py) ----------------------------------------------------------------
+
+PERSON = re.compile(r"[0-9a-f-]{36}|local")
+
+
+def _buyer_home(person: str) -> Path:
+    if not PERSON.fullmatch(person or ""):
+        raise payments.PaymentError(f"A payment for someone who cannot be: {person!r}.")
+    return settings.DATA / person
+
+
+def credit_session(session: dict) -> dict | None:
+    """Add the cycles of a paid Checkout Session to its buyer's wallet, once.
+
+    The grant; None when the session is not a paid purchase of a pack, or its cycles were added already.
+    (The buyer's ledger must be on this machine: the server restores it from S3 first, see server._payment.)
+    """
+    found = payments.paid_pack(session)
+    if found is None:
+        return None
+    person, pack = found
+    home = _buyer_home(person)
+    grant = wallet(home).buy(pack, payment=session["id"], payment_intent=session.get("payment_intent") or "",
+                             amount=session.get("amount_total"), test=not session.get("livemode"))
+    if grant:
+        log_entry(home, {"at": credits.stamp(), "top_up": credits.PACKS[pack]["price"], "currency": credits.CURRENCY,
+                         "pack": pack, "cycles": grant["cycles"], "payment": session["id"]})
+    return grant
+
+
+def take_back(event: dict) -> dict | None:
+    """A refund or dispute of a pack's payment: take back its cycles that are not spent yet (Wallet.revoke)."""
+    thing = (event.get("data") or {}).get("object") or {}
+    intent = thing.get("payment_intent")
+    if not intent:
+        return None
+    if event.get("type") == "charge.refunded":
+        amount = int(thing.get("amount") or 0)
+        share, why = (int(thing.get("amount_refunded") or 0) / amount if amount else 1.0), "refunded"
+    else:
+        share, why = 1.0, "disputed"
+    person = (thing.get("metadata") or {}).get("person")
+    if not person:                       # a dispute carries no metadata: ask Stripe whose payment it was
+        client = payments.stripe()
+        if client is None:
+            raise payments.PaymentError("Stripe is not set up, so whose payment this was cannot be found.")
+        person = (client.payment(intent).get("metadata") or {}).get("person")
+    if not person:
+        return None                      # not one of ours
+    home = _buyer_home(person)
+    if not (home / "ledger.jsonl").exists():
+        return None
+    w = wallet(home)
+    grant = w.bought_with(intent)
+    if grant is None:
+        return None
+    taken = w.revoke(grant["id"], share, why, payment_intent=intent, event=event.get("id"))
+    if taken:
+        log_entry(home, {"at": credits.stamp(), "taken_back": taken["cycles"], "why": why, "pack": grant.get("pack"),
+                         "payment": grant.get("payment")})
+    return taken
+
+
+def apply_payment_event(event: dict) -> dict | None:
+    """One event from Stripe (through the webhook's inbox): a purchase completed, refunded or disputed."""
+    kind = event.get("type")
+    if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        return credit_session((event.get("data") or {}).get("object") or {})
+    if kind in ("charge.refunded", "charge.dispute.created"):
+        return take_back(event)
+    return None
+
+
+def buyer_of(event: dict) -> str | None:
+    """The person an event is about, when it says (so their ledger can be restored before it is applied)."""
+    thing = (event.get("data") or {}).get("object") or {}
+    tags = thing.get("metadata") or {}
+    return tags.get("person") or thing.get("client_reference_id")
 
 
 class Desk:
@@ -466,17 +546,44 @@ class Workspace:
 
     @property
     def can_buy(self) -> bool:
-        """May this person add a pack from the page? Not without a payment step, except admins and settings.FREE_PACKS."""
-        return settings.FREE_PACKS or self.is_admin
+        """May this person add a pack from the page? With Stripe set up, everyone (they pay); without it,
+        admins and everyone when settings.FREE_PACKS, free."""
+        return payments.enabled() or settings.FREE_PACKS or self.is_admin
 
-    def top_up(self, pack: str) -> None:
-        # In a real service this is the moment to take the payment, and to add the cycles
-        # only once it has gone through. There is no payment yet, so only can_buy people get here.
+    def top_up(self, pack: str, back: str = "") -> str | None:
+        """Buy a pack. With Stripe: the address of Stripe's payment page, which sends the person back to
+        ``back`` (the cycles are added when it confirms the payment). Without: the pack, free, now; None."""
+        client = payments.stripe()
+        if client is not None:
+            try:
+                return client.checkout(self.home.name, self.email, pack, back)["url"]
+            except payments.PaymentError as exc:
+                print(f"payments: checkout for {self.home.name}: {exc}", flush=True)
+                raise Refused("The payment page could not be opened. Try again in a minute.") from None
         if not self.can_buy:
             raise Refused("Cycles are not on sale yet. Ask the workbench's admin for more.")
         grant = self.wallet.buy(pack)
-        log_entry(self.home, {"at": credits.stamp(), "top_up": credits.PACKS[pack]["price"], "pack": pack,
-                              "cycles": grant["cycles"]})
+        log_entry(self.home, {"at": credits.stamp(), "top_up": credits.PACKS[pack]["price"], "currency": credits.CURRENCY,
+                              "pack": pack, "cycles": grant["cycles"], "free": True})
+        return None
+
+    def confirm_payment(self, session_id: str) -> int:
+        """Back from Stripe's page: add the pack's cycles if Stripe says the session is paid and is this
+        person's. The cycles added (0 if the webhook got there first)."""
+        client = payments.stripe()
+        if client is None or not re.fullmatch(r"cs_(test|live)_[A-Za-z0-9]{8,200}", session_id or ""):
+            raise Refused("There is no such payment.")
+        try:
+            session = client.session(session_id)
+        except payments.PaymentError as exc:
+            print(f"payments: confirming {session_id}: {exc}", flush=True)
+            raise Refused("Stripe could not be asked about the payment. Your cycles will arrive in a few minutes.") from None
+        if session.get("client_reference_id") != self.home.name:
+            raise Refused("That payment is not yours.")
+        if session.get("payment_status") != "paid":
+            raise Refused("Stripe has not had the payment yet. Your cycles are added as soon as it arrives.")
+        grant = credit_session(session)
+        return grant["cycles"] if grant else 0
 
     def _gate(self) -> str | None:
         budget = self.budget()

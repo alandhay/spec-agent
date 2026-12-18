@@ -31,3 +31,11 @@ ADMINS = {a.strip().lower() for a in os.environ.get("SPECDEV_ADMINS", "").split(
 # There is no payment step yet, so a pack "bought" on the page is free. Only admins may add one
 # (to try the page) unless this is set, e.g. on a test stack where nobody spends real money.
 FREE_PACKS = os.environ.get("SPECDEV_FREE_PACKS", "") == "1"
+# Real purchases through Stripe (payments.py): the restricted key itself (your own machine), or the name of the
+# SSM parameter holding it (hosted: read with the instance's role, so it is never in a file). Neither: not on sale.
+STRIPE_KEY = os.environ.get("SPECDEV_STRIPE_KEY", "")
+STRIPE_KEY_PARAM = os.environ.get("SPECDEV_STRIPE_KEY_PARAM", "")
+# Ask for agreement to the terms on Stripe's page: needs the terms page's address in Stripe's settings first.
+STRIPE_TERMS = os.environ.get("SPECDEV_STRIPE_TERMS", "") == "1"
+# The site's own host names besides PUBLIC_URL's (comma-separated): Stripe sends people back to the one they came from.
+HOSTS = {h.strip().lower() for h in os.environ.get("SPECDEV_HOSTS", "").split(",") if h.strip()}
