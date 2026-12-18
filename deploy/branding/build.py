@@ -115,7 +115,8 @@ def block() -> str:
     lines += ["        " + line + "\n" for line in json.dumps(settings(), indent=2).splitlines()]
     lines.append("      Assets:\n")
     for category, name in ASSETS:
-        data = base64.b64encode((HERE / name).read_bytes()).decode()
+        svg = (HERE / name).read_bytes().replace(b"\r\n", b"\n")      # the same on any checkout
+        data = base64.b64encode(svg).decode()
         for mode in ("DARK", "LIGHT"):
             lines += [f"        - Category: {category}\n", f"          ColorMode: {mode}\n",
                       "          Extension: SVG\n", f"          Bytes: {data}\n"]
