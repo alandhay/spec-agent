@@ -330,6 +330,9 @@ class Session:
         self._on_done = on_done             # given a record of each finished request (what, tools, cost)
         self._request, self._tools = "", []
         self._calls: dict[str, set] = {"lead": set(), "coder": set()}
+        self._roles: dict[str, str] = {}    # model call -> "lead" | "coder", for the tokens by role
+        self._contexts: set[str] = set()    # the coder's fresh contexts this request (one per Agent call)
+        self._streamed = {"lead": 0, "coder": 0}   # output tokens as the stream's message_delta events give them
         self._live: dict[int, dict] = {}    # what the agent is part-way through saying, by block number
         self._resume = resume               # the agent session to pick up again
         self._answered = False              # has the agent said anything for the current request?
@@ -503,6 +506,7 @@ class Session:
             self._set_running(True)
             self._tools, self._answered = [], False
             self._calls = {"lead": set(), "coder": set()}   # the model's replies this request (one per call)
+            self._roles, self._contexts, self._streamed = {}, set(), {"lead": 0, "coder": 0}
             self._metered, self._paused, self._recorded = {}, False, False
             with self._lock:
                 self.spent = 0.0
@@ -569,12 +573,18 @@ class Session:
 
     def _show(self, message: Any) -> None:
         if isinstance(message, StreamEvent):
+            if (message.event or {}).get("type") == "message_delta":       # a call's final output count
+                used = int(((message.event.get("usage") or {}).get("output_tokens")) or 0)
+                self._streamed["coder" if message.parent_tool_use_id else "lead"] += used
             if not message.parent_tool_use_id:
                 self._show_partial(message.event)
         elif isinstance(message, AssistantMessage):
             self._answered = True
             by = {"within": message.parent_tool_use_id} if message.parent_tool_use_id else {}
             self._calls["coder" if by else "lead"].add(message.message_id or id(message))
+            self._roles[message.message_id or str(id(message))] = "coder" if by else "lead"
+            if by:
+                self._contexts.add(message.parent_tool_use_id)
             self._meter(message)
             for block in message.content:
                 if not by:                  # the reply being written is the lead's; the coder's arrive whole
@@ -607,7 +617,7 @@ class Session:
                       "seconds": round(message.duration_ms / 1000, 1), "turns": message.num_turns,
                       "tools": self._tools, "session": self._resume,
                       "failed": bool(message.is_error) and not self._paused, **used,
-                      "calls": {who: len(ids) for who, ids in self._calls.items()}}
+                      **self._split((used.get("tokens") or {}).get("output"))}
             if self._paused:
                 record["paused"] = True
             charged = self._on_done(record) if self._on_done else None
@@ -642,6 +652,27 @@ class Session:
                 into[short] = into.get(short, 0) + int(usage.get(long) or 0)
         return models
 
+    def _split(self, output: int | None = None) -> dict:
+        """How the request's work divided between the lead and the coder: model calls, tokens by kind (as the
+        calls reported them) and the coder's fresh contexts (each one writes its whole prefix to the cache).
+
+        A call's usage as its message reports it has the output counted when the reply began, not when it
+        ended; the stream's message_delta events give the final count. With the request's whole ``output``
+        (from its result), the lead's is what its stream gave and the coder's the rest."""
+        roles: dict[str, dict[str, int]] = {}
+        of = getattr(self, "_roles", {})
+        for key, (_, usage) in self._metered.items():
+            into = roles.setdefault(of.get(key, "lead"), {k: 0 for k in TOKEN_KINDS.values()})
+            for long, short in TOKEN_KINDS.items():
+                into[short] += int(usage.get(long) or 0)
+        streamed = getattr(self, "_streamed", {})
+        if streamed.get("lead") and "lead" in roles:
+            roles["lead"]["output"] = max(roles["lead"]["output"], streamed["lead"])
+        if output is not None and "coder" in roles:
+            roles["coder"]["output"] = max(roles["coder"]["output"], output - roles.get("lead", {}).get("output", 0))
+        return {"calls": {who: len(ids) for who, ids in self._calls.items()}, "roles": roles,
+                "contexts": len(getattr(self, "_contexts", ()))}
+
     def _record_unfinished(self) -> None:
         """A request that ended without a result (the agent process died, the connection dropped...) still
         used the tokens the meter counted: record it from those, so it is charged like any other."""
@@ -656,7 +687,7 @@ class Session:
                   "tools": self._tools, "session": self._resume, "failed": True, "unfinished": True,
                   "cost": 0.0, "models": models,
                   "tokens": {kind: sum(m.get(kind, 0) for m in models.values()) for kind in TOKEN_KINDS.values()},
-                  "calls": {who: len(ids) for who, ids in self._calls.items()}}
+                  **self._split()}
         try:
             self._on_done(record)
         except Exception as exc:            # never let the accounting stop the agent's thread

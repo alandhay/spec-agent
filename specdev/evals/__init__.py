@@ -102,6 +102,36 @@ def cycles_of(record: dict) -> int:
     return credits.card().charge(record.get("models") or {})
 
 
+TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
+
+
+def usage(runs: list[dict]) -> dict:
+    """Mean tokens a run, by kind, by model and by role (lead / coder); mean model calls and coder contexts."""
+    counted = [r for r in runs if r.get("tokens")]
+    n = len(counted) or 1
+
+    def mean(values) -> float:
+        return round(sum(values) / n, 1)
+
+    models: dict[str, dict[str, float]] = {}
+    roles: dict[str, dict[str, float]] = {}
+    for r in counted:
+        for model, spent in (r.get("models") or {}).items():
+            into = models.setdefault(model, {k: 0.0 for k in TOKEN_KINDS})
+            for k in TOKEN_KINDS:
+                into[k] += (spent.get(k) or 0) / n
+        for role, spent in (r.get("roles") or {}).items():
+            into = roles.setdefault(role, {k: 0.0 for k in TOKEN_KINDS})
+            for k in TOKEN_KINDS:
+                into[k] += (spent.get(k) or 0) / n
+    calls = {who: mean((r.get("calls") or {}).get(who, 0) for r in counted) for who in ("lead", "coder")}
+    return {"tokens": {k: mean((r["tokens"].get(k) or 0) for r in counted) for k in TOKEN_KINDS},
+            "models": {m: {k: round(v, 1) for k, v in spent.items()} for m, spent in models.items()},
+            "roles": {m: {k: round(v, 1) for k, v in spent.items()} for m, spent in roles.items()},
+            "calls": calls, "contexts": mean(r.get("contexts") or 0 for r in counted),
+            "vendor_usd": round(sum(r.get("vendor_usd") or 0 for r in counted) / n, 4)}
+
+
 def summarise(results: list[dict]) -> dict:
     """Per task and per kind: runs, passes, median cycles and seconds; for kinds, the band it should fall in."""
     def figures(runs: list[dict]) -> dict:
@@ -109,9 +139,11 @@ def summarise(results: list[dict]) -> dict:
         seconds = [r["seconds"] for r in runs if r.get("seconds") is not None]
         return {"runs": len(runs), "passed": sum(1 for r in runs if r["passed"]),
                 "cycles": statistics.median(cycles) if cycles else None,
+                "cycles_mean": round(statistics.mean(cycles), 1) if cycles else None,
                 "cycles_max": max(cycles) if cycles else None,
                 "seconds": statistics.median(seconds) if seconds else None,
-                "usd": round(sum(r.get("usd") or 0 for r in runs), 4)}
+                "usd": round(sum(r.get("usd") or 0 for r in runs), 4),
+                **usage(runs)}
 
     by_task: dict[str, list[dict]] = {}
     by_kind: dict[str, list[dict]] = {}
@@ -144,5 +176,13 @@ def table(summary: dict) -> str:
         out.append(f"{kind:<20}{f['passed']:>5}/{f['runs']:<3}{cell(f['cycles'], 8)}{band:>12}{f['in_band']:>6}/{f['runs']}")
     t = summary["total"]
     out.append("")
-    out.append(f"all: {t['passed']}/{t['runs']} passed, ${t['usd']:.2f}")
+    out.append(f"all: {t['passed']}/{t['runs']} passed, ${t['usd']:.2f}; a run on average: {t['cycles_mean']} cycles, "
+               f"${t['vendor_usd']:.3f} at the card's vendor prices")
+    out.append("tokens a run:   " + "  ".join(f"{k} {round(v):,}" for k, v in t["tokens"].items()))
+    for role, spent in t["roles"].items():
+        out.append(f"  {role:<13} " + "  ".join(f"{k} {round(v):,}" for k, v in spent.items()))
+    for model, spent in t["models"].items():
+        out.append(f"  {model[-28:]:<28} " + "  ".join(f"{k} {round(v):,}" for k, v in spent.items()))
+    out.append(f"model calls a run: lead {t['calls']['lead']}, coder {t['calls']['coder']}; "
+               f"coder contexts a run: {t['contexts']}")
     return "\n".join(out)
