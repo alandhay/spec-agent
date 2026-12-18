@@ -78,11 +78,14 @@ def log_tail(home: Path, count: int = 50) -> list[dict]:
 
 def summary(home: Path, account: dict | None) -> dict:
     """One person as the admin page lists them."""
+    from . import subscriptions
+
     record = person(home)
     requests = [e for e in log_tail(home, 100000) if "request" in e]
     projects = home / "projects"
     return {"id": home.name, "email": record.get("email"), "first": record.get("first"), "last": record.get("last"),
             "suspended": bool(record.get("suspended")), "account": account,
+            "plan": subscriptions.view(subscriptions.read(home)),
             "requests": len(requests), "last_request": requests[0].get("at") if requests else None,
             "projects": sum(1 for p in projects.iterdir() if p.is_dir()) if projects.is_dir() else 0}
 
@@ -346,7 +349,7 @@ def stats(data: Path, now: float | None = None, days: int = 90) -> dict:
 # not yet spent, which are paid for and never expire); what was given away and refunded.
 
 def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
-    from . import credits
+    from . import credits, subscriptions
 
     now = now or time.time()
     card = credits.card()
@@ -355,7 +358,9 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
                                 for key, spec in card.classes.items()}
     totals = {"charged": 0, "priced": 0, "cost": 0.0, "requests": 0, "uncharged_cost": 0.0}
     sizes: list[int] = []
-    owed = {"bought": 0, "free": 0, "people": 0}
+    owed = {"bought": 0, "free": 0, "plan": 0, "people": 0}
+    subscribed: dict[str, dict[str, int]] = {}     # plan -> {"monthly": n, "annual": n, "gift": n}
+    allowances = 0
     given = {"welcome": 0, "daily": 0, "reward": 0, "admin": 0, "carried": 0}
     bought = {"cycles": 0, "revenue": 0.0, "packs": {}}
     refunded = 0
@@ -363,6 +368,12 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
         for home in sorted(data.iterdir()):
             if not (home.is_dir() and PERSON_ID.fullmatch(home.name)):
                 continue
+            state = subscriptions.read(home)
+            plan = credits.plan_of(state, now)["id"]
+            if plan != credits.FREE_PLAN:
+                how = state.get("billing", "monthly") if state.get("source") == "stripe" else "gift"
+                counts = subscribed.setdefault(plan, {"monthly": 0, "annual": 0, "gift": 0})
+                counts[how] = counts.get(how, 0) + 1
             for r in _requests(home):
                 if r["end"] <= since or "cycles" not in r:
                     continue
@@ -384,7 +395,8 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
             usable = wallet._usable(wallet.grants())
             mine = sum(g["left"] for g in usable if g.get("expires") is None)
             owed["bought"] += mine
-            owed["free"] += sum(g["left"] for g in usable if g.get("expires") is not None)
+            owed["plan"] += sum(g["left"] for g in usable if g.get("source") == "plan")
+            owed["free"] += sum(g["left"] for g in usable if g.get("expires") is not None and g.get("source") != "plan")
             owed["people"] += mine > 0
             for e in wallet.entries():
                 try:
@@ -398,6 +410,8 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
                         bought["cycles"] += e["cycles"]
                         bought["revenue"] += float(e.get("price") or 0)
                         bought["packs"][e.get("pack")] = bought["packs"].get(e.get("pack"), 0) + 1
+                    elif e.get("source") == "plan":
+                        allowances += e["cycles"]
                     elif e.get("source") in given:
                         given[e["source"]] += e["cycles"]
                 elif e.get("kind") == "refund":
@@ -416,6 +430,22 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
                       "margin": round(spec["price"] - fee - cost, 2),
                       "margin_share": round((spec["price"] - fee - cost) / spec["price"], 3),
                       "sold": bought["packs"].get(key, 0)})
+    # A plan's margin a month in £, if its whole allowance is spent: the month's share of the price, less the
+    # card fee on each payment, less the cost of the cycles (unspent allowance expires, so this is the least).
+    plans = []
+    for key, spec in credits.PLANS.items():
+        if not spec["cycles"]:
+            continue
+        cost = spec["cycles"] * card.cycle_usd / (markup or card.markup) / credits.USD_PER_GBP
+        row = {"id": key, "label": spec["label"], "cycles": spec["cycles"], "cost": round(cost, 2),
+               "people": subscribed.get(key, {})}
+        for billing, months in (("monthly", 1), ("annual", 12)):
+            price = spec[billing]
+            fee = (price * credits.CARD_FEE[0] + credits.CARD_FEE[1]) / months
+            margin = price / months - fee - cost
+            row[billing] = {"price": price, "month": round(price / months, 2), "fee": round(fee, 2),
+                            "margin": round(margin, 2), "margin_share": round(margin / (price / months), 3)}
+        plans.append(row)
     sizes.sort()
     return {
         "card": {"version": card.version, "markup": card.markup, "floor": card.floor, "cycle_usd": card.cycle_usd,
@@ -433,4 +463,6 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
         "refunded": refunded,
         "bought": {**bought, "revenue": round(bought["revenue"], 2)},
         "packs": packs,
+        "plans": plans,
+        "allowances": allowances,
     }

@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import admin, credits, payments, settings
+from . import admin, credits, payments, settings, subscriptions
 from . import bench as workbench
 from .agent import Session, second_program
 from .memory import Memory
@@ -146,21 +146,64 @@ def take_back(event: dict) -> dict | None:
     return taken
 
 
+def subscribed(session: dict) -> dict | None:
+    """A Checkout Session for a subscription completed: note the person's Stripe customer and subscription
+    (the plan and its paid period come with the subscription's and the invoice's own events). With the
+    subscription expanded (the page's return, Workspace.confirm_subscription) and paid, the plan starts now."""
+    if session.get("mode") != "subscription" or not session.get("subscription"):
+        return None
+    person = subscriptions.person_of(session)
+    if not person:
+        return None
+    home = _buyer_home(person)
+    sub = session["subscription"]
+    if isinstance(sub, dict):
+        state = subscriptions.apply_subscription(home, sub, float(session.get("created") or time.time()),
+                                                 paid=session.get("payment_status") == "paid")
+    else:
+        def note(state: dict) -> dict:
+            if state.get("id") == sub:
+                return state
+            if state.get("source") == "stripe" and state.get("status") in credits.PAYING:
+                return {**state, "customer": state.get("customer") or subscriptions._id(session.get("customer"))}
+            return {"id": sub, "customer": subscriptions._id(session.get("customer")), "source": "stripe",
+                    "status": "incomplete", "updated": 0, "paid_until": 0}
+        state = subscriptions.change(home, note)
+    log_entry(home, {"at": credits.stamp(), "subscribed": (session.get("metadata") or {}).get("plan"),
+                     "billing": (session.get("metadata") or {}).get("billing"), "payment": session.get("id")})
+    return state
+
+
 def apply_payment_event(event: dict) -> dict | None:
-    """One event from Stripe (through the webhook's inbox): a purchase completed, refunded or disputed."""
+    """One event from Stripe (through the webhook's inbox): a purchase completed, refunded or disputed; a
+    subscription made, changed or ended; a subscription's invoice paid."""
     kind = event.get("type")
+    thing = (event.get("data") or {}).get("object") or {}
     if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
-        return credit_session((event.get("data") or {}).get("object") or {})
+        if thing.get("mode") == "subscription":
+            return subscribed(thing)
+        return credit_session(thing)
     if kind in ("charge.refunded", "charge.dispute.created"):
         return take_back(event)
+    if kind in subscriptions.SUBSCRIPTION_EVENTS + subscriptions.INVOICE_EVENTS:
+        person = subscriptions.person_of(thing)
+        if not person:
+            return None                     # not one of ours
+        home = _buyer_home(person)
+        if kind in subscriptions.INVOICE_EVENTS:
+            state = subscriptions.apply_invoice(home, thing)
+        else:
+            state = subscriptions.apply_subscription(home, thing, float(event.get("created") or time.time()))
+        if state and (home / "ledger.jsonl").exists():
+            wallet(home).allowance(state)   # this month's cycles now, rather than when they next look
+        return state
     return None
 
 
 def buyer_of(event: dict) -> str | None:
     """The person an event is about, when it says (so their ledger can be restored before it is applied)."""
     thing = (event.get("data") or {}).get("object") or {}
-    tags = thing.get("metadata") or {}
-    return tags.get("person") or thing.get("client_reference_id")
+    return subscriptions.person_of(thing)
 
 
 class Desk:
@@ -177,7 +220,7 @@ class Desk:
                                events=project.events(), resume=project.meta["session"], memory=ws.memory,
                                on_result=self._run_frame, projects=self, on_idle=self._idle,
                                price=lambda models: credits.card().cycles(models),
-                               limit=(lambda: ws.wallet.hold(project.id)) if ws.hosted else None)
+                               limit=(lambda: ws.hold(project.id)) if ws.hosted else None)
         self.edited: set[str] = set()       # files changed by hand since the agent last worked
         self._request: tuple[str, str | None, str] = ("", None, "")   # the last request: text, picture, kind
         self._handoff: dict | None = None   # a new project the agent asked for, started when it stops
@@ -460,12 +503,20 @@ class Workspace:
                 return desk
             idle = sorted((d for d in self.desks.values() if not d.session.running and d.project is not self.library.current
                            and d.project is not project), key=lambda d: d.active)
-            while len(self.desks) >= settings.MAX_DESKS and idle:
+            most = self.max_desks
+            while len(self.desks) >= most and idle:
                 self.stop_desk(idle.pop(0).project.id)
-            if len(self.desks) >= settings.MAX_DESKS:
-                raise Refused(f"{settings.MAX_DESKS} projects are working at once already. Stop one, or wait for one to finish.")
+            if len(self.desks) >= most:
+                more = "" if not self.hosted or most >= settings.MAX_DESKS else " A bigger plan lets more work at once."
+                raise Refused((f"{most} projects are working at once already." if most > 1 else
+                               "Another project is working already.") + " Stop one, or wait for it to finish." + more)
             desk = self.desks[project.id] = Desk(self, project)
             return desk
+
+    @property
+    def max_desks(self) -> int:
+        """How many projects may work at once: hosted, as many as the person's plan allows."""
+        return min(settings.MAX_DESKS, self.plan["desks"]) if self.hosted else settings.MAX_DESKS
 
     @property
     def focused(self) -> Desk:
@@ -538,7 +589,20 @@ class Workspace:
         if self._daily != today:
             self._daily = today
             self.wallet.daily()
-        return {**self.wallet.summary(), "buy": self.can_buy}
+        state = subscriptions.read(self.home)
+        if state:
+            self.wallet.allowance(state)
+        plan = credits.plan_of(state)
+        return {**self.wallet.summary(plan["limit"]), "buy": self.can_buy, "plan": subscriptions.view(state)}
+
+    @property
+    def plan(self) -> dict:
+        """The plan this person has now (credits.PLANS, with its ``id``); the free one on your own machine."""
+        return credits.plan_of(subscriptions.read(self.home) if self.hosted else None)
+
+    def hold(self, key: str) -> int:
+        """Set cycles aside for a request: up to what one request may use on the person's plan."""
+        return self.wallet.hold(key, self.plan["limit"])
 
     @property
     def is_admin(self) -> bool:
@@ -585,12 +649,70 @@ class Workspace:
         grant = credit_session(session)
         return grant["cycles"] if grant else 0
 
+    def subscribe(self, plan: str, billing: str, back: str = "") -> str | None:
+        """Take a plan. With Stripe: the address of its payment page (or, for someone who pays for a plan
+        already, of its billing portal, where plans are changed). Without: the plan, free for a month,
+        for those who may add packs free; None."""
+        if plan not in credits.PLANS or plan == credits.FREE_PLAN or billing not in credits.BILLING:
+            raise Refused("There is no such plan.")
+        state = subscriptions.read(self.home)
+        client = payments.stripe()
+        if client is not None:
+            paying = state.get("source") == "stripe" and state.get("status") in credits.PAYING + ("past_due",)
+            try:
+                if paying and state.get("customer"):
+                    return client.portal(state["customer"], back)
+                customer = state.get("customer", "") if state.get("source") == "stripe" else ""
+                return client.subscribe(self.home.name, self.email, customer, plan, billing, back)["url"]
+            except payments.PaymentError as exc:
+                print(f"payments: subscribing {self.home.name} to {plan}: {exc}", flush=True)
+                raise Refused("The payment page could not be opened. Try again in a minute.") from None
+        if not self.can_buy:
+            raise Refused("Plans are not on sale yet. Ask the workbench's admin.")
+        try:
+            subscriptions.gift(self.home, plan, 1, why="free")
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        log_entry(self.home, {"at": credits.stamp(), "subscribed": plan, "billing": billing, "free": True})
+        return None
+
+    def manage(self, back: str = "") -> str:
+        """The address of Stripe's billing portal, where the person changes or cancels their plan."""
+        state, client = subscriptions.read(self.home), payments.stripe()
+        if client is None or state.get("source") != "stripe" or not state.get("customer"):
+            raise Refused("There is no subscription to manage.")
+        try:
+            return client.portal(state["customer"], back)
+        except payments.PaymentError as exc:
+            print(f"payments: billing portal for {self.home.name}: {exc}", flush=True)
+            raise Refused("The billing page could not be opened. Try again in a minute.") from None
+
+    def confirm_subscription(self, session_id: str) -> str:
+        """Back from Stripe's page after subscribing: start the plan if Stripe says it is paid and is this
+        person's (the webhook does the same if this never happens). The plan they have now."""
+        client = payments.stripe()
+        if client is None or not re.fullmatch(r"cs_(test|live)_[A-Za-z0-9]{8,200}", session_id or ""):
+            raise Refused("There is no such subscription.")
+        try:
+            session = client.session(session_id, "subscription")
+        except payments.PaymentError as exc:
+            print(f"payments: confirming {session_id}: {exc}", flush=True)
+            raise Refused("Stripe could not be asked about the subscription. Your plan will start in a few minutes.") from None
+        if session.get("client_reference_id") != self.home.name:
+            raise Refused("That subscription is not yours.")
+        if session.get("payment_status") != "paid":
+            raise Refused("Stripe has not had the payment yet. Your plan starts as soon as it arrives.")
+        state = subscribed(session) or {}
+        self.wallet.allowance(state)
+        return credits.plan_of(state)["id"]
+
     def _gate(self) -> str | None:
         budget = self.budget()
         if budget and budget["available"] < 1:
             return ("You have no cycles left." if not budget["held"] else
                     "Your other projects at work are holding the rest of your cycles.") + (
-                       " Add a cassette of cycles to carry on." if self.can_buy else " Ask the workbench's admin for more.")
+                       " Add a cassette of cycles, or take a plan, to carry on." if self.can_buy
+                       else " Ask the workbench's admin for more.")
         if running_requests() >= settings.MAX_RUNNING:
             return "The workbench is busy with other requests. Try again in a minute."
         return None

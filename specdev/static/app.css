@@ -172,6 +172,20 @@
   .pack { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 8px; background: var(--raised);
     border: 1px solid var(--line-2); color: var(--text); cursor: pointer; font: inherit; }
   .pack:hover { border-color: var(--accent); }
+  .planhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .billing { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .billing button { padding: 4px 10px; font-size: 12.5px; background: none; border: 0; color: var(--muted); cursor: pointer; }
+  .billing button.on { background: var(--raised); color: var(--text); }
+  .plans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .plan { position: relative; display: grid; gap: 2px; align-content: start; text-align: left; padding: 10px 12px; border-radius: 8px;
+          background: var(--raised); border: 1px solid var(--line-2); color: var(--text); cursor: pointer; font: inherit; }
+  .plan:hover:not(:disabled) { border-color: var(--accent); }
+  .plan:disabled { cursor: default; }
+  .plan.mine, .plan.mine:disabled { border-color: var(--accent); opacity: 1; }
+  .plan b { font: 15px var(--pixel); } .plan span { font-size: 12.5px; color: var(--dim); } .plan small { font-size: 11.5px; color: var(--muted); }
+  .plan .tag { position: absolute; top: -8px; right: 8px; font-size: 10.5px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--bg); }
+  #planManage { margin-top: 6px; }
+  @media (max-width: 640px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .pack b { font-size: 15px; } .pack span { font-size: 12.5px; color: var(--dim); } .pack small { font-size: 11.5px; color: var(--muted); }
   .ledger { display: grid; gap: 0; font-size: 13px; }
   .ledger div { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }

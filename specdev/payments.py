@@ -36,14 +36,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import credits, settings
+from . import credits, settings, subscriptions
 
 API = "https://api.stripe.com/v1"
 TOLERANCE_S = 300                       # how old a webhook's signature may be
 INBOX = "payments/inbox/"               # events the webhook Lambda left in the bucket
 DONE = "payments/done/"                 # and where they go once applied
 EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded",
-          "charge.refunded", "charge.dispute.created")
+          "charge.refunded", "charge.dispute.created") + subscriptions.SUBSCRIPTION_EVENTS + subscriptions.INVOICE_EVENTS
+PLAN_WAIVER = ("Your plan starts, and this month's cycles are added, as soon as you pay. By paying you ask for that "
+               "straight away and accept that you lose the 14-day right to cancel for this period. You can cancel "
+               "at any time from your wallet; the plan then ends when the period you paid for does.")
 # Shown on Stripe's page above the Pay button. The UK's Consumer Contracts Regulations give 14 days to
 # cancel digital content unless the buyer asks for it straight away and accepts losing that right.
 WAIVER = ("Your cycles are added to your account as soon as you pay. By paying you ask for them straight away "
@@ -127,8 +130,57 @@ class Stripe:
             raise PaymentError("Stripe made no payment page.")
         return session
 
-    def session(self, session_id: str) -> dict:
-        return self._send("GET", f"/checkout/sessions/{urllib.parse.quote(session_id)}", {})
+    def price(self, plan: str, billing: str) -> dict:
+        """A plan's price, found by its lookup key (made in Stripe by deploy/stripe_plans.py)."""
+        key = subscriptions.lookup_key(plan, billing)
+        found = self._send("GET", "/prices", {"lookup_keys": [key], "active": True, "limit": 1}).get("data") or []
+        if not found:
+            raise PaymentError(f"Stripe has no price {key}: run deploy/stripe_plans.py.")
+        price = found[0]
+        expected = round(credits.PLANS[plan][billing] * 100)
+        if price.get("currency") != credits.CURRENCY or int(price.get("unit_amount") or 0) != expected:
+            raise PaymentError(f"Stripe's price {key} is not {credits.SYMBOL}{credits.PLANS[plan][billing]}: "
+                               f"run deploy/stripe_plans.py.")
+        return price
+
+    def subscribe(self, person: str, email: str, customer: str, plan: str, billing: str, back: str) -> dict:
+        """A Checkout Session for a subscription to ``plan``, billed ``billing``; ``customer`` is the person's
+        Stripe customer if they have had a subscription before (so their card and history are kept together)."""
+        spec, price = credits.PLANS[plan], self.price(plan, billing)
+        tags = {"person": person, "plan": plan, "billing": billing}
+        fields = {
+            "mode": "subscription",
+            "line_items": [{"price": price["id"], "quantity": 1}],
+            "client_reference_id": person,
+            "metadata": tags,
+            "subscription_data": {"metadata": tags,
+                                  "description": f"{spec['label']} plan: {spec['cycles']:,} cycles a month"},
+            "custom_text": {"submit": {"message": PLAN_WAIVER}},
+            "success_url": f"{back}/?subscribed={{CHECKOUT_SESSION_ID}}",
+            "cancel_url": f"{back}/?unpaid=1",
+        }
+        if settings.STRIPE_TERMS:
+            fields["consent_collection"] = {"terms_of_service": "required"}
+            fields["custom_text"]["terms_of_service_acceptance"] = {"message": PLAN_WAIVER}
+        if customer:
+            fields["customer"] = customer
+        elif email:
+            fields["customer_email"] = email
+        session = self._send("POST", "/checkout/sessions", fields)
+        if not session.get("url"):
+            raise PaymentError("Stripe made no payment page.")
+        return session
+
+    def portal(self, customer: str, back: str) -> str:
+        """The address of Stripe's billing portal for a customer: change plan, card, cancel, invoices."""
+        found = self._send("POST", "/billing_portal/sessions", {"customer": customer, "return_url": f"{back}/?plan=1"})
+        if not found.get("url"):
+            raise PaymentError("Stripe made no billing page.")
+        return found["url"]
+
+    def session(self, session_id: str, *expand: str) -> dict:
+        return self._send("GET", f"/checkout/sessions/{urllib.parse.quote(session_id)}",
+                          {"expand": list(expand)} if expand else {})
 
     def payment(self, intent_id: str) -> dict:
         return self._send("GET", f"/payment_intents/{urllib.parse.quote(intent_id)}", {})

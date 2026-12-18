@@ -22,6 +22,59 @@ server janitor, every minute: inbox -> apply -> payments/done/
 - **Statement:** each payment adds the pack to the descriptor, e.g. `NUMTOOBIG* C30 CYCLES`.
 - **UK cancellation right.** Stripe's page says, above the Pay button, that the cycles are added straight away and that paying gives up the 14-day right to cancel. With `SPECDEV_STRIPE_TERMS=1` it also asks for agreement to the terms. That needs the terms page's address in Stripe (Settings → Public details) first, or Checkout refuses.
 
+## Plans (subscriptions)
+
+People can also subscribe to a plan (`credits.PLANS`: 16K, 48K, 128K, 128K+; ZX81 is the free plan), monthly or yearly, for a monthly allowance of cycles. Code: `specdev/subscriptions.py` (each person's `plan.json` and what Stripe's objects do to it), `Wallet.allowance` in `specdev/credits.py`, `Workspace.subscribe` / `manage` / `confirm_subscription` in `specdev/workspaces.py`. Tests: `tests/test_subscriptions.py`. The reasoning and the numbers are in `specdev/CREDITS.md` (6a).
+
+```
+page --POST /api/plan--> server --Checkout Session (mode subscription, the plan's price by lookup key)--> Stripe
+        /?subscribed=cs_... <-- Stripe; the page posts /api/plan/confirm; the server fetches the session with its
+                                subscription; paid and theirs? the plan starts and this month's cycles are added
+Stripe --webhook--> customer.subscription.created/updated/deleted: plan, status, cancel at period end -> plan.json
+                    invoice.paid: the period paid for -> plan.json paid_until
+server: whenever the wallet is looked at, Wallet.allowance gives this month's cycles if they are due (once)
+```
+
+- **Only a paid invoice pays.** A subscription's events change the plan and its state; `paid_until` moves on only with `invoice.paid` (or a Checkout Session that says it is paid). So a renewal whose card fails gives nothing, and Stripe's retries and `past_due` status are left to Stripe.
+- **Order doesn't matter.** The inbox is read in no particular order. An invoice can arrive before its subscription. A subscription event older than the last one applied is ignored.
+- **Someone who pays already** and picks another plan is sent to the billing portal, not a second Checkout. "Change or cancel your plan" in the wallet goes there too and comes back to `/?plan=1`.
+- **Refunds** of a plan's invoice do not take back its cycles automatically. Refund in the dashboard, cancel the subscription if need be, and take cycles back with an admin grant if it matters.
+- **Admins** can give a plan for a month from the admin page, and end a given plan. Without a Stripe key, admins (and everyone with `SPECDEV_FREE_PACKS=1`) can take a plan free for a month from the wallet, as with packs.
+
+### Setting plans up
+
+1. **Products and prices.** Make a restricted key with **Products: Write** and **Prices: Write** (test mode). Then:
+   ```
+   python deploy/stripe_plans.py            # see what it would make
+   python deploy/stripe_plans.py --apply    # make it
+   ```
+   It asks for the key, which is used for that run only. It makes a product per plan and a monthly and a yearly price, each with a lookup key such as `specdev-48k-month` or `specdev-128kplus-year`. It is safe to run again. If `PLANS` changes a price, it makes a new price and moves the lookup key to it. Existing subscribers keep the old price until you move them in the dashboard. The server refuses a price whose amount doesn't match `PLANS`.
+2. **The workbench's restricted key** needs these permissions as well as the ones below:
+   - Prices: **Read**
+   - Subscriptions: **Read**
+   - Invoices: **Read**
+   - Customer portal: **Write**
+3. **Billing portal.** In Stripe, go to Settings → Billing → Customer portal and turn on:
+   - cancelling (at the end of the period);
+   - updating the payment method;
+   - invoice history;
+   - switching plans. Add the four products with both prices, set proration to "prorate and invoice immediately", and schedule downgrades for the end of the period.
+4. **Webhook events.** Add these to the webhook endpoint:
+   - `invoice.paid`
+   - `customer.subscription.created`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+
+   Then apply `deploy/specdev.yaml` (the `PaymentsHook` Lambda's list of events changed; it is an in-place change, so `python deploy/update_stack.py` will do).
+5. **Try it** with `4242 4242 4242 4242`. Check that:
+   - the plan and its cycles arrive on return;
+   - Stripe's test clocks move a month on and the next allowance arrives;
+   - an upgrade in the portal adds the difference;
+   - a cancel shows "ends" in the wallet;
+   - card `4000 0000 0000 0341` (attaches, then fails) gives `past_due` and no new cycles.
+
+The UK's subscription rules in the Digital Markets, Competition and Consumers Act 2024 call for clear pre-contract information, reminders before renewal (especially before a yearly plan renews), an easy way to cancel, and a cooling-off period. Check which have commenced before taking real money. Stripe can email renewal reminders (Settings → Billing → Subscriptions and emails).
+
 ## Secrets
 
 Neither secret is ever in a file, in this repository or on the instance:
@@ -39,6 +92,7 @@ Until the key parameter exists, packs are not on sale: admins (and everyone, wit
    - Checkout Sessions: **Write**
    - PaymentIntents: **Read**
    - Charges: **Read**
+   - for plans: Prices **Read**, Subscriptions **Read**, Invoices **Read**, Customer portal **Write**
    - everything else: None
 
    Store it without it entering your shell history:
@@ -51,6 +105,7 @@ Until the key parameter exists, packs are not on sale: admins (and everyone, wit
    - `checkout.session.async_payment_succeeded`
    - `charge.refunded`
    - `charge.dispute.created`
+   - for plans: `invoice.paid`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`
 
    Then store its signing secret the same way as the key:
    ```powershell

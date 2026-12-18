@@ -25,7 +25,7 @@ import sys
 import threading
 from pathlib import Path
 
-PERSON_FILES = ("ledger.jsonl", "log.jsonl", "memory.json", "person.json", "account.json")
+PERSON_FILES = ("ledger.jsonl", "log.jsonl", "memory.json", "person.json", "account.json", "plan.json")
 SERVICE_FILES = ("usage.json",)
 PERSON = re.compile(r"[0-9a-f-]{36}|local")         # a person's folder name: a Cognito id, or "local" (as admin.PERSON_ID)
 
