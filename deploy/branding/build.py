@@ -107,6 +107,7 @@ def settings() -> dict:
     }
 
 
+# Cognito refuses a logo wider than 4:1 (logo.svg is 144 x 36).
 ASSETS = [("FORM_LOGO", "logo.svg"), ("PAGE_BACKGROUND", "background.svg"), ("FAVICON_SVG", "favicon.svg")]
 
 
