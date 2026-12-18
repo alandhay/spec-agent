@@ -73,6 +73,11 @@ def parse_screen(output: str) -> tuple[list[str], str | None]:
     return rows, report
 
 
+# A program that ran to its end: 0 OK, or a STOP (the task prompts say "then stops", and a STOP is a fair way to
+# do that). A STOP left in part-way would have cut the output short, which the text checks catch.
+FINISHED = ("0 OK", "9 STOP statement")
+
+
 def score(check: dict, output: str) -> list[str]:
     """What is wrong with a run's output, by the task's check; empty when it passed."""
     rows, report = parse_screen(output)
@@ -83,7 +88,7 @@ def score(check: dict, output: str) -> list[str]:
             problems.append(f"it should still be running, but stopped with {report!r}")
     elif report is None:
         problems.append(f"no report (wanted {wanted!r})")
-    elif not report.startswith(wanted):
+    elif not report.startswith(wanted) and not (wanted == "0 OK" and report.startswith(FINISHED)):
         problems.append(f"report {report!r} (wanted {wanted!r})")
     lines = "\n".join(rows)
     flowed = "".join(row.ljust(ROW) for row in rows)        # text PRINTed across a row's end

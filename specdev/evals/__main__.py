@@ -41,6 +41,23 @@ def verify(task, bench: Bench) -> tuple[list[str], str]:
     return problems, output
 
 
+def rescore(files: list[Path]) -> list[dict]:
+    """Results scored again with the tasks' current checks, from the screens they kept. A play-tested task, or a
+    run that made no program or timed out, keeps its problems (they cannot be judged again from the screen)."""
+    tasks = {t.id: t for t in load()}
+    out = []
+    for path in files:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            r = json.loads(line)
+            task = tasks.get(r["task"])
+            if task and r.get("screen") and not task.check.get("play"):
+                kept = [p for p in r["problems"] if p.startswith(("no program", "could not run", "the agent was still"))]
+                r["problems"] = kept + score(task.check, r["screen"])
+                r["passed"] = not r["problems"]
+            out.append(r)
+    return out
+
+
 def run_reference(task, folder: Path) -> dict:
     """Check a task's reference solution, without the agent: is the check itself right?"""
     programs = folder / "programs"
@@ -118,7 +135,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "data" / "evals", help="where results are written")
     parser.add_argument("--keep", action="store_true", help="keep each run's folder (printed)")
     parser.add_argument("--label", default="", help="a name for this run (in the results file's name and records)")
+    parser.add_argument("--rescore", nargs="+", type=Path, metavar="RESULTS",
+                        help="score results files again with the current checks (no agent, no emulator) and summarise")
     args = parser.parse_args(argv)
+    if args.rescore:
+        print(table(summarise(rescore(args.rescore))))
+        return 0
     label = "".join(c for c in args.label if c.isalnum() or c in "-_.")
 
     tasks = load()

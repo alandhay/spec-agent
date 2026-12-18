@@ -52,3 +52,6 @@ FILMSTRIP_SCALE = float(os.environ.get("SPECDEV_FILMSTRIP_SCALE", "1"))
 # Slimmer prompts: the machine and machine-code reference behind a reference(topic) tool, the tool lists
 # that repeat the tools' own descriptions left out.
 SLIM_PROMPTS = os.environ.get("SPECDEV_SLIM_PROMPTS", "") == "1"
+# The 1-hour prompt cache (Claude Code's ENABLE_PROMPT_CACHING_1H, on Bedrock too): writes cost 2x input
+# instead of 1.25x, reads the same; it pays only when people pause 5-60 minutes between messages (OPTIMISE.md).
+CACHE_1H = os.environ.get("SPECDEV_CACHE_1H", "") == "1"

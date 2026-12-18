@@ -547,7 +547,8 @@ class Session:
             forward_subagent_text=True,
             # The coder must finish within the lead's turn: run in the background, its report would come in a
             # turn of its own after this request had already been marked finished.
-            env={"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
+            env={"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                 **({"ENABLE_PROMPT_CACHING_1H": "1"} if settings.CACHE_1H else {})},
             can_use_tool=guard,
             hooks={"PreToolUse": [HookMatcher(matcher="|".join(FILE_TOOLS), hooks=[hook])]},
             resume=self._resume,

@@ -139,3 +139,10 @@ def test_the_filmstrip_can_be_smaller_and_shorter():
     assert full.size == (4 * 320 + 3 * 4, 3 * (240 + playtest.LABEL) + 2 * 4)
     assert small.size == (4 * 160 + 3 * 4, 2 * (120 + playtest.LABEL) + 4)
     assert small.size[0] * small.size[1] < full.size[0] * full.size[1] / 4
+
+
+def test_the_hour_long_cache_is_asked_for_only_when_set(off, tmp_path):
+    off.setattr(settings, "CACHE_1H", False)
+    assert "ENABLE_PROMPT_CACHING_1H" not in options(tmp_path).env
+    off.setattr(settings, "CACHE_1H", True)
+    assert options(tmp_path).env["ENABLE_PROMPT_CACHING_1H"] == "1"

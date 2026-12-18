@@ -82,3 +82,21 @@ def test_summary_gives_tokens_by_kind_model_and_role():
     assert t["calls"] == {"lead": 2, "coder": 3} and t["contexts"] == 2 and t["vendor_usd"] == 0.1
     text = evals.table(evals.summarise([run, other]))
     assert "cache_write 1,000" in text and "coder contexts a run: 2" in text
+
+
+def test_a_stop_counts_as_finishing():
+    screen = "\n".join(f"{i:2}|" for i in range(23)) + "\n23|9 STOP statement, 40:1\n\nreport: 9 STOP statement, 40:1"
+    assert evals.score({"report": "0 OK"}, screen) == []
+    assert evals.score({"report": "0 OK"}, screen.replace("9 STOP statement", "2 Variable not found"))
+
+
+def test_rescore_judges_kept_screens_by_the_current_checks(tmp_path):
+    from specdev.evals.__main__ import rescore
+    screen = "\n".join(f"{i:2}|" for i in range(11)) + "\n11| HELLO SPECTRUM\n" + \
+        "\n".join(f"{i:2}|" for i in range(12, 23)) + "\n23|9 STOP statement, 40:1\n\nreport: 9 STOP statement, 40:1"
+    old = {"task": "hello", "kind": "tweak", "passed": False, "problems": ["report '9 STOP' (wanted '0 OK')"],
+           "screen": screen, "cycles": 10, "seconds": 5, "usd": 0.1}
+    gone = {**old, "problems": ["no program to run (expected one .bas file)"], "screen": ""}
+    (tmp_path / "r.jsonl").write_text(json.dumps(old) + "\n" + json.dumps(gone) + "\n", encoding="utf-8")
+    again = rescore([tmp_path / "r.jsonl"])
+    assert again[0]["passed"] and not again[1]["passed"]
