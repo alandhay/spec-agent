@@ -476,7 +476,352 @@ Resources:
     Properties:
       UserPoolId: !Ref UserPool
       ClientId: !Ref UserPoolClient
-      UseCognitoProvidedValues: true
+      # -- branding: written by deploy/branding/build.py, edit that instead --
+      Settings:
+        {
+          "categories": {
+            "global": {
+              "colorSchemeMode": "DARK",
+              "spacingDensity": "REGULAR",
+              "pageHeader": {
+                "enabled": false
+              },
+              "pageFooter": {
+                "enabled": false
+              }
+            },
+            "form": {
+              "displayGraphics": false,
+              "location": {
+                "horizontal": "CENTER",
+                "vertical": "CENTER"
+              }
+            }
+          },
+          "components": {
+            "pageBackground": {
+              "lightMode": {
+                "color": "111214ff"
+              },
+              "darkMode": {
+                "color": "111214ff"
+              },
+              "image": {
+                "enabled": true
+              }
+            },
+            "pageText": {
+              "lightMode": {
+                "headingColor": "e9e8e4ff",
+                "bodyColor": "d9d8d4ff",
+                "descriptionColor": "8e9099ff"
+              },
+              "darkMode": {
+                "headingColor": "e9e8e4ff",
+                "bodyColor": "d9d8d4ff",
+                "descriptionColor": "8e9099ff"
+              }
+            },
+            "form": {
+              "lightMode": {
+                "backgroundColor": "18191dff",
+                "borderColor": "26282eff"
+              },
+              "darkMode": {
+                "backgroundColor": "18191dff",
+                "borderColor": "26282eff"
+              },
+              "borderRadius": 12.0,
+              "logo": {
+                "enabled": true,
+                "location": "CENTER",
+                "position": "TOP",
+                "formInclusion": "IN"
+              }
+            },
+            "primaryButton": {
+              "lightMode": {
+                "defaults": {
+                  "backgroundColor": "ffd400ff",
+                  "textColor": "111111ff"
+                },
+                "hover": {
+                  "backgroundColor": "ffe04dff",
+                  "textColor": "111111ff"
+                },
+                "active": {
+                  "backgroundColor": "e6bf00ff",
+                  "textColor": "111111ff"
+                },
+                "disabled": {
+                  "backgroundColor": "23252bff",
+                  "borderColor": "2a2d34ff"
+                }
+              },
+              "darkMode": {
+                "defaults": {
+                  "backgroundColor": "ffd400ff",
+                  "textColor": "111111ff"
+                },
+                "hover": {
+                  "backgroundColor": "ffe04dff",
+                  "textColor": "111111ff"
+                },
+                "active": {
+                  "backgroundColor": "e6bf00ff",
+                  "textColor": "111111ff"
+                },
+                "disabled": {
+                  "backgroundColor": "23252bff",
+                  "borderColor": "2a2d34ff"
+                }
+              }
+            },
+            "secondaryButton": {
+              "lightMode": {
+                "defaults": {
+                  "backgroundColor": "18191dff",
+                  "borderColor": "30333bff",
+                  "textColor": "e9e8e4ff"
+                },
+                "hover": {
+                  "backgroundColor": "1f2126ff",
+                  "borderColor": "8e9099ff",
+                  "textColor": "e9e8e4ff"
+                },
+                "active": {
+                  "backgroundColor": "23252bff",
+                  "borderColor": "8e9099ff",
+                  "textColor": "e9e8e4ff"
+                }
+              },
+              "darkMode": {
+                "defaults": {
+                  "backgroundColor": "18191dff",
+                  "borderColor": "30333bff",
+                  "textColor": "e9e8e4ff"
+                },
+                "hover": {
+                  "backgroundColor": "1f2126ff",
+                  "borderColor": "8e9099ff",
+                  "textColor": "e9e8e4ff"
+                },
+                "active": {
+                  "backgroundColor": "23252bff",
+                  "borderColor": "8e9099ff",
+                  "textColor": "e9e8e4ff"
+                }
+              }
+            },
+            "alert": {
+              "lightMode": {
+                "error": {
+                  "backgroundColor": "2a1919ff",
+                  "borderColor": "ff5a52ff"
+                }
+              },
+              "darkMode": {
+                "error": {
+                  "backgroundColor": "2a1919ff",
+                  "borderColor": "ff5a52ff"
+                }
+              },
+              "borderRadius": 8.0
+            },
+            "favicon": {
+              "enabledTypes": [
+                "SVG"
+              ]
+            }
+          },
+          "componentClasses": {
+            "input": {
+              "lightMode": {
+                "defaults": {
+                  "backgroundColor": "111214ff",
+                  "borderColor": "30333bff"
+                },
+                "placeholderColor": "8e9099ff"
+              },
+              "darkMode": {
+                "defaults": {
+                  "backgroundColor": "111214ff",
+                  "borderColor": "30333bff"
+                },
+                "placeholderColor": "8e9099ff"
+              },
+              "borderRadius": 7.0
+            },
+            "inputLabel": {
+              "lightMode": {
+                "textColor": "b9bac0ff"
+              },
+              "darkMode": {
+                "textColor": "b9bac0ff"
+              }
+            },
+            "inputDescription": {
+              "lightMode": {
+                "textColor": "8e9099ff"
+              },
+              "darkMode": {
+                "textColor": "8e9099ff"
+              }
+            },
+            "focusState": {
+              "lightMode": {
+                "borderColor": "ffd400ff"
+              },
+              "darkMode": {
+                "borderColor": "ffd400ff"
+              }
+            },
+            "link": {
+              "lightMode": {
+                "defaults": {
+                  "textColor": "4cc9ffff"
+                },
+                "hover": {
+                  "textColor": "e9e8e4ff"
+                }
+              },
+              "darkMode": {
+                "defaults": {
+                  "textColor": "4cc9ffff"
+                },
+                "hover": {
+                  "textColor": "e9e8e4ff"
+                }
+              }
+            },
+            "divider": {
+              "lightMode": {
+                "borderColor": "26282eff"
+              },
+              "darkMode": {
+                "borderColor": "26282eff"
+              }
+            },
+            "optionControls": {
+              "lightMode": {
+                "defaults": {
+                  "backgroundColor": "111214ff",
+                  "borderColor": "30333bff"
+                },
+                "selected": {
+                  "backgroundColor": "ffd400ff",
+                  "foregroundColor": "111111ff"
+                }
+              },
+              "darkMode": {
+                "defaults": {
+                  "backgroundColor": "111214ff",
+                  "borderColor": "30333bff"
+                },
+                "selected": {
+                  "backgroundColor": "ffd400ff",
+                  "foregroundColor": "111111ff"
+                }
+              }
+            },
+            "dropDown": {
+              "lightMode": {
+                "defaults": {
+                  "itemBackgroundColor": "1f2126ff"
+                },
+                "hover": {
+                  "itemBackgroundColor": "23252bff",
+                  "itemBorderColor": "30333bff",
+                  "itemTextColor": "e9e8e4ff"
+                },
+                "match": {
+                  "itemBackgroundColor": "23252bff",
+                  "itemTextColor": "ffd400ff"
+                }
+              },
+              "darkMode": {
+                "defaults": {
+                  "itemBackgroundColor": "1f2126ff"
+                },
+                "hover": {
+                  "itemBackgroundColor": "23252bff",
+                  "itemBorderColor": "30333bff",
+                  "itemTextColor": "e9e8e4ff"
+                },
+                "match": {
+                  "itemBackgroundColor": "23252bff",
+                  "itemTextColor": "ffd400ff"
+                }
+              },
+              "borderRadius": 8.0
+            },
+            "statusIndicator": {
+              "lightMode": {
+                "error": {
+                  "backgroundColor": "2a1919ff",
+                  "borderColor": "ff5a52ff",
+                  "indicatorColor": "ff7d76ff"
+                },
+                "success": {
+                  "backgroundColor": "14261cff",
+                  "borderColor": "3ddc84ff",
+                  "indicatorColor": "3ddc84ff"
+                },
+                "warning": {
+                  "backgroundColor": "23252bff",
+                  "borderColor": "ffd400ff",
+                  "indicatorColor": "ffd400ff"
+                }
+              },
+              "darkMode": {
+                "error": {
+                  "backgroundColor": "2a1919ff",
+                  "borderColor": "ff5a52ff",
+                  "indicatorColor": "ff7d76ff"
+                },
+                "success": {
+                  "backgroundColor": "14261cff",
+                  "borderColor": "3ddc84ff",
+                  "indicatorColor": "3ddc84ff"
+                },
+                "warning": {
+                  "backgroundColor": "23252bff",
+                  "borderColor": "ffd400ff",
+                  "indicatorColor": "ffd400ff"
+                }
+              }
+            },
+            "buttons": {
+              "borderRadius": 7.0
+            }
+          }
+        }
+      Assets:
+        - Category: FORM_LOGO
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNzYiIGhlaWdodD0iMzYiIHZpZXdCb3g9IjAgMCAxNzYgMzYiPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwIDcpIHNrZXdYKC0yMCkiPgogICAgPHJlY3QgeD0iMCIgeT0iMCIgd2lkdGg9IjYiIGhlaWdodD0iMjIiIGZpbGw9IiNkODAwMDAiLz4KICAgIDxyZWN0IHg9IjYiIHk9IjAiIHdpZHRoPSI2IiBoZWlnaHQ9IjIyIiBmaWxsPSIjZDhkODAwIi8+CiAgICA8cmVjdCB4PSIxMiIgeT0iMCIgd2lkdGg9IjYiIGhlaWdodD0iMjIiIGZpbGw9IiMwMGQ4MDAiLz4KICAgIDxyZWN0IHg9IjE4IiB5PSIwIiB3aWR0aD0iNiIgaGVpZ2h0PSIyMiIgZmlsbD0iIzAwZDhkOCIvPgogIDwvZz4KICA8dGV4dCB4PSI0MiIgeT0iMjYiIGZpbGw9IiNlOWU4ZTQiIGZvbnQtZmFtaWx5PSJTcGFjZSBHcm90ZXNrLCBBcmlhbCwgSGVsdmV0aWNhLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjIyIiBmb250LXdlaWdodD0iNzAwIj5TcGVjRGV2PC90ZXh0Pgo8L3N2Zz4K
+        - Category: FORM_LOGO
+          ColorMode: LIGHT
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNzYiIGhlaWdodD0iMzYiIHZpZXdCb3g9IjAgMCAxNzYgMzYiPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwIDcpIHNrZXdYKC0yMCkiPgogICAgPHJlY3QgeD0iMCIgeT0iMCIgd2lkdGg9IjYiIGhlaWdodD0iMjIiIGZpbGw9IiNkODAwMDAiLz4KICAgIDxyZWN0IHg9IjYiIHk9IjAiIHdpZHRoPSI2IiBoZWlnaHQ9IjIyIiBmaWxsPSIjZDhkODAwIi8+CiAgICA8cmVjdCB4PSIxMiIgeT0iMCIgd2lkdGg9IjYiIGhlaWdodD0iMjIiIGZpbGw9IiMwMGQ4MDAiLz4KICAgIDxyZWN0IHg9IjE4IiB5PSIwIiB3aWR0aD0iNiIgaGVpZ2h0PSIyMiIgZmlsbD0iIzAwZDhkOCIvPgogIDwvZz4KICA8dGV4dCB4PSI0MiIgeT0iMjYiIGZpbGw9IiNlOWU4ZTQiIGZvbnQtZmFtaWx5PSJTcGFjZSBHcm90ZXNrLCBBcmlhbCwgSGVsdmV0aWNhLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjIyIiBmb250LXdlaWdodD0iNzAwIj5TcGVjRGV2PC90ZXh0Pgo8L3N2Zz4K
+        - Category: PAGE_BACKGROUND
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjAwIiBoZWlnaHQ9IjkwMCIgdmlld0JveD0iMCAwIDE2MDAgOTAwIiBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJub25lIj4KICA8cmVjdCB3aWR0aD0iMTYwMCIgaGVpZ2h0PSI5MDAiIGZpbGw9IiMxMTEyMTQiLz4KICA8cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQiIGZpbGw9IiNkODAwMDAiLz4KICA8cmVjdCB4PSI0MDAiIHk9IjAiIHdpZHRoPSI0MDAiIGhlaWdodD0iNCIgZmlsbD0iI2Q4ZDgwMCIvPgogIDxyZWN0IHg9IjgwMCIgeT0iMCIgd2lkdGg9IjQwMCIgaGVpZ2h0PSI0IiBmaWxsPSIjMDBkODAwIi8+CiAgPHJlY3QgeD0iMTIwMCIgeT0iMCIgd2lkdGg9IjQwMCIgaGVpZ2h0PSI0IiBmaWxsPSIjMDBkOGQ4Ii8+Cjwvc3ZnPgo=
+        - Category: PAGE_BACKGROUND
+          ColorMode: LIGHT
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjAwIiBoZWlnaHQ9IjkwMCIgdmlld0JveD0iMCAwIDE2MDAgOTAwIiBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJub25lIj4KICA8cmVjdCB3aWR0aD0iMTYwMCIgaGVpZ2h0PSI5MDAiIGZpbGw9IiMxMTEyMTQiLz4KICA8cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQiIGZpbGw9IiNkODAwMDAiLz4KICA8cmVjdCB4PSI0MDAiIHk9IjAiIHdpZHRoPSI0MDAiIGhlaWdodD0iNCIgZmlsbD0iI2Q4ZDgwMCIvPgogIDxyZWN0IHg9IjgwMCIgeT0iMCIgd2lkdGg9IjQwMCIgaGVpZ2h0PSI0IiBmaWxsPSIjMDBkODAwIi8+CiAgPHJlY3QgeD0iMTIwMCIgeT0iMCIgd2lkdGg9IjQwMCIgaGVpZ2h0PSI0IiBmaWxsPSIjMDBkOGQ4Ii8+Cjwvc3ZnPgo=
+        - Category: FAVICON_SVG
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgdmlld0JveD0iMCAwIDMyIDMyIj4KICA8cmVjdCB3aWR0aD0iMzIiIGhlaWdodD0iMzIiIHJ4PSI3IiBmaWxsPSIjMTExMjE0Ii8+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOSA1KSBza2V3WCgtMjApIj4KICAgIDxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI0IiBoZWlnaHQ9IjIyIiBmaWxsPSIjZDgwMDAwIi8+CiAgICA8cmVjdCB4PSI0IiB5PSIwIiB3aWR0aD0iNCIgaGVpZ2h0PSIyMiIgZmlsbD0iI2Q4ZDgwMCIvPgogICAgPHJlY3QgeD0iOCIgeT0iMCIgd2lkdGg9IjQiIGhlaWdodD0iMjIiIGZpbGw9IiMwMGQ4MDAiLz4KICAgIDxyZWN0IHg9IjEyIiB5PSIwIiB3aWR0aD0iNCIgaGVpZ2h0PSIyMiIgZmlsbD0iIzAwZDhkOCIvPgogIDwvZz4KPC9zdmc+Cg==
+        - Category: FAVICON_SVG
+          ColorMode: LIGHT
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgdmlld0JveD0iMCAwIDMyIDMyIj4KICA8cmVjdCB3aWR0aD0iMzIiIGhlaWdodD0iMzIiIHJ4PSI3IiBmaWxsPSIjMTExMjE0Ii8+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOSA1KSBza2V3WCgtMjApIj4KICAgIDxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI0IiBoZWlnaHQ9IjIyIiBmaWxsPSIjZDgwMDAwIi8+CiAgICA8cmVjdCB4PSI0IiB5PSIwIiB3aWR0aD0iNCIgaGVpZ2h0PSIyMiIgZmlsbD0iI2Q4ZDgwMCIvPgogICAgPHJlY3QgeD0iOCIgeT0iMCIgd2lkdGg9IjQiIGhlaWdodD0iMjIiIGZpbGw9IiMwMGQ4MDAiLz4KICAgIDxyZWN0IHg9IjEyIiB5PSIwIiB3aWR0aD0iNCIgaGVpZ2h0PSIyMiIgZmlsbD0iIzAwZDhkOCIvPgogIDwvZz4KPC9zdmc+Cg==
+      # -- end of branding --
 
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
