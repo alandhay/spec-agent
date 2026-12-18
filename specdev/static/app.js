@@ -156,8 +156,10 @@ function makeStep(name, inp, id) {
 
 function addTool(e) {
   if (!group || log.lastElementChild !== group || group.within !== e.within) {
+    foldGroups();                              // the blocks before this one are finished: each folds to a line
     group = el("div", "steps" + (e.within ? " sub" : "")); group.within = e.within; readsRow = null; log.append(group);
   }
+  missionStep(e.name);
   if (READS.includes(e.name)) {   // reads of files collapse into one row
     if (!readsRow || group.lastElementChild !== readsRow.el) {
       readsRow = makeStep("reads", {}, null);
@@ -175,8 +177,12 @@ function addTool(e) {
     return;
   }
   const step = makeStep(e.name, e.input, e.id);
+  step.at = e.at;
   group.append(step.el);
   steps[e.id] = step;
+  if (!replaying && ["run_program", "debug_program"].includes(e.name)) snapshotSources();   // what this run ran
+  if (!replaying && e.name === "play_test") playAgentKeys(scriptSteps(e.input.script));
+  if (!replaying && e.name === "press_keys") playAgentKeys(pressSteps(e.input.keys, e.input.hold_frames));
   const file = fileOf(e.name, e.input);
   if (file && !pinned) { currentFile = file; fileStamp = {}; filesDirty = true; }
 }
@@ -187,6 +193,8 @@ function addResult(e) {
   if (found.reads) { if (e.error) found.reads.body.append(el("pre", "", e.text || "failed")); return; }
   const step = found;
   step.el.classList.remove("pending");
+  step.doneAt = e.at;
+  if (["play_test", "press_keys"].includes(step.name)) stopAgentKeys();
   const report = (/^report: (.*)$/m.exec(e.text || "") || [])[1];
   let value = step.d.value, colour = step.d.bar, ok = !e.error;
   if (step.name === "run_program" || step.name === "debug_program") {
@@ -195,6 +203,7 @@ function addResult(e) {
     colour = ok ? "green" : "red";
     addRun(step, report || (e.error ? "failed" : "no report"), ok, e.frame);
     if (!ok) explainNext = step;
+    noteReport(report, ok, base(step.input.file_path || step.input.file));
   } else if (step.name === "play_test") {
     // The agent's play-test: did the screen move, and did anything look wrong? Its animation joins the runs.
     const moved = /changed between (\d+) of (\d+)/.exec(e.text || "");
@@ -211,7 +220,15 @@ function addResult(e) {
     colour = e.error ? "red" : "green";
   } else if (e.error) { colour = "red"; value = (e.text || "failed").split("\n")[0]; }
   step.bar.style.background = BAR[colour];
-  step.val.textContent = value; step.val.title = value;
+  if (colour !== "grey") step.el.style.setProperty("--bar-colour", BAR[colour]);
+  step.val.textContent = value;
+  step.val.title = value + (step.at && e.at ? "  ·  took " + (e.at - step.at).toFixed(1) + " s" : "");
+  const place = report !== undefined && /\.bas$/i.test(base(step.input.file_path || step.input.file)) ? placeOf(report) : null;
+  if (place) {                                 // the report names a line: click to see it in the listing
+    step.val.classList.add("linked"); step.val.title += "  ·  click to see line " + place.line;
+    step.val.onclick = ev => { ev.stopPropagation(); jumpTo(place.line); };
+  }
+  if (!ok && mission && ["run_program", "debug_program", "play_test"].includes(step.name)) mission.errors += 1;
   step.el.classList.toggle("good", ok && ["run_program", "debug_program", "play_test"].includes(step.name));
   step.el.classList.toggle("bad", !ok);
   // A file written or changed says only that it was; that stays with the details. Everything else shows.
@@ -234,6 +251,7 @@ function addEvent(e) {
     box.append(e.text || "");
     log.append(box);
     explainNext = null;
+    mission = { at: e.at, reached: new Set(["Brief"]), now: "Brief", runs: 0, errors: 0, done: false };
   } else if (e.kind === "text") {
     if (explainNext) {                         // the agent's first sentence after a failed run explains it
       const why = el("div", "why", (/^[^.!?\n]*[.!?]?/.exec(e.text.trim()) || [""])[0]);
@@ -258,6 +276,9 @@ function addEvent(e) {
     log.append(el("div", "msg done" + (e.error ? " error" : ""),
       (e.paused ? "Paused" : e.error ? "Stopped: " + (e.text || "the agent ended with an error") : "Finished") +
       "  ·  " + e.seconds + " s  ·  " + e.turns + " steps" + cycles + (e.error && e.cycles === 0 ? " (not charged)" : "")));
+    if (mission) Object.assign(mission, { done: true, now: "Done", seconds: e.seconds, cycles: e.cycles });
+    if (mission) mission.reached.add("Done");
+    group = null; foldGroups();
     loadRail();                                // the project's picture may have changed
   }
 }
@@ -318,7 +339,11 @@ function drawRuns() {
     b.title = "Run " + r.n + ": " + r.report;
     b.onclick = () => viewRun(r);
     b.onmouseenter = () => r.step.el.classList.add("hl");
-    b.onmouseleave = () => r.step.el.classList.remove("hl");
+    b.onmouseleave = () => { r.step.el.classList.remove("hl"); $("scrub").hidden = true; if (pic.lastChild && pic.lastChild.tagName === "B") pic.lastChild.remove(); };
+    if (r.frame && r.step.name === "play_test" && "ImageDecoder" in window) {
+      b.title += "  ·  move across it to play through the recording";
+      b.onmousemove = ev => scrub(r.frame, pic, ev);
+    }
     strip.append(b);
   });
   if (running) {
@@ -333,6 +358,8 @@ function viewRun(r) {
   $("runFrame").src = r.frame; $("runFrame").hidden = false; $("tv").hidden = true; $("tvOff").hidden = true;
   $("backLive").hidden = false;
   showReport(r.report, r.ok);
+  const folded = r.step.el.closest(".steps.folded");
+  if (folded) { folded.classList.remove("folded"); drawMinimap(); }
   r.step.el.scrollIntoView({ block: "nearest" });
   drawRuns();
 }
@@ -345,10 +372,15 @@ $("backLive").onclick = () => {
   drawRuns();
 };
 function showReport(report, ok) {
+  const place = placeOf(report);
   $("lastReport").hidden = !report;
-  $("lastReport").textContent = "● " + (report && !report.startsWith("(") ? report : "no report");
-  $("lastReport").className = "report " + (ok ? "good" : "bad");
+  $("lastReport").textContent = "● " + (report && !report.startsWith("(") ? report : "no report") + (place ? "  →" : "");
+  $("lastReport").className = "report " + (ok ? "good" : "bad") + (place ? " linked" : "");
+  $("lastReport").title = place ? "Show line " + place.line + " in the listing" : "";
+  $("lastReport").dataset.line = place ? place.line : "";
 }
+$("lastReport").onclick = ev => { const line = +$("lastReport").dataset.line; if (line) { ev.stopPropagation(); jumpTo(line); } };
+$("lastReport").onmousedown = ev => { if ($("lastReport").dataset.line) ev.preventDefault(); };   // not a click to type
 
 // -- the project browser ------------------------------------------------------------------------
 // Every project (one program each), most recently used first: Favourites at the top, then each folder (a
@@ -622,6 +654,7 @@ function update(data) {
     generation = data.generation; after = 0; steps = {}; group = null; explainNext = null;
     runs = []; viewingRun = null; $("backLive").hidden = true; $("runFrame").hidden = true; drawRuns(); $("lastReport").hidden = true;
     currentFile = null; pinned = false; fileStamp = {}; edit(false);
+    mission = null; runBase = {}; errorAt = null; stopAgentKeys();
     $("tv").hidden = true; $("tvOff").hidden = false;
     showEmpty();
     loadRail();
@@ -657,10 +690,12 @@ function update(data) {
   if (desks !== desksJson) { desksJson = desks; loadRail(); }   // a project started, finished or stopped work
   const listed = JSON.stringify(data.files || []);
   if (listed !== filesJson || filesDirty) { filesJson = listed; shownFiles = data.files || []; files(); }
+  drawMission(); drawMinimap(); drawStageSide();
 }
 
 function showStatus(state) {
   const pill = $("status");
+  document.body.classList.toggle("working", !state && running);    // the stripe runs
   if (state === "asleep" || state === "unreachable") {
     pill.className = "pill " + state;
     $("statusText").textContent = state === "asleep" ? "Asleep — wakes on send" : "Server not reachable";
@@ -672,7 +707,7 @@ function showStatus(state) {
     ? "Working" + (what ? " · " + what : "") + " · " + Math.max(0, Math.round(Date.now() / 1000 - started)) + " s" +
       (meter ? " · " + fmt(meter.cycles) + (meter.limit != null ? " / " + fmt(meter.limit) : "") + " cycles" : "") : "Idle";
 }
-setInterval(() => { if (running && connected) showStatus(); }, 1000);
+setInterval(() => { if (running && connected) { showStatus(); drawMission(); drawStageSide(); } }, 1000);
 
 let connected = false;
 async function follow() {
@@ -1058,17 +1093,17 @@ $("tvBox").onkeydown = ev => {
   if (!keys) return;
   ev.preventDefault();
   if (held.has(ev.code)) return;        // the keyboard's own repeat
-  held.set(ev.code, keys); sendKeys(keys, true);
+  held.set(ev.code, keys); sendKeys(keys, true); drawKeys();
 };
 $("tvBox").onkeyup = ev => {
   const keys = held.get(ev.code);
-  if (keys) { held.delete(ev.code); sendKeys(keys, false); ev.preventDefault(); }
+  if (keys) { held.delete(ev.code); sendKeys(keys, false); ev.preventDefault(); drawKeys(); }
 };
-$("tvBox").onfocus = () => { $("keyHint").textContent = HINT_ON; $("keysBtn").classList.add("on"); };
+$("tvBox").onfocus = () => { $("keyHint").textContent = HINT_ON; $("keysBtn").classList.add("on"); drawKeys(); };
 $("tvBox").onblur = () => {
   $("keyHint").textContent = HINT; $("keysBtn").classList.remove("on");
   for (const keys of held.values()) sendKeys(keys, false);
-  held.clear();
+  held.clear(); drawKeys();
 };
 
 // Stats: what the page measures itself (frames, data, round trip) and what the server reports.
@@ -1101,27 +1136,174 @@ $("statsBtn").onclick = ev => {
 };
 
 // -- the program ------------------------------------------------------------------------------------
+// The listing: Sinclair BASIC and Z80 assembly coloured; a mark beside each line changed since the last run
+// (green: new, amber: changed); the line a report names (2 Variable not found, 30:1) shaded, with that
+// statement underlined. Hovering a PRINT AT or PLOT line outlines where it draws on the screen; clicking a
+// label in assembly offers to debug from there.
+const BASIC_WORDS = new Set(("BEEP BORDER BRIGHT CAT CIRCLE CLEAR CLOSE CLS CONTINUE COPY DATA DEF DIM DRAW ERASE FLASH FN " +
+  "FOR FORMAT GO SUB TO IF THEN INK INPUT INVERSE LET LINE LIST LLIST LOAD LPRINT MERGE MOVE NEW NEXT OPEN OUT OVER " +
+  "PAPER PAUSE PLAY PLOT POKE PRINT RANDOMIZE READ REM RESTORE RETURN RUN SAVE SPECTRUM STEP STOP VERIFY AT TAB AND OR " +
+  "NOT USR VAL VAL$ LEN CODE CHR$ STR$ INKEY$ PEEK IN ABS SGN INT SQR SIN COS TAN ASN ACS ATN LN EXP RND PI SCREEN$ " +
+  "ATTR POINT BIN").split(" "));
+const ASM_DIRECTIVES = new Set(("org equ db dw dd ds defb defw defd defs defm dz dm block include incbin device savesna " +
+  "savetap savebin output end align macro endm if else endif ifdef ifndef dup edup rept endr struct ends module " +
+  "endmodule assert display opt").split(" "));
+//                  string          keyword     variable            number                                 :    the rest
+const BASIC_TOKEN = /("[^"]*"?)|([A-Z]+\$?)|([a-z][a-z0-9]*\$?)|(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|(:)|([^"A-Za-z\d:.]+|.)/g;
+const ASM_TOKEN = /("[^"]*"?|'[^']*'?)|(;.*)|(\$[0-9a-fA-F]+|#[0-9a-fA-F]+|0x[0-9a-fA-F]+|%[01]+|\b\d[0-9a-fA-F]*[hH]?\b)|([A-Za-z_.@][\w.@]*:?)|(\s+|.)/g;
+let runBase = {};      // each source file's text when the last run started: the marks are against it
+let errorAt = null;    // the line the last failed run's report names: {file, line, stmt}
+let jumpLine = null;   // a line to bring into view when the listing is next drawn
+
+function basicBody(text, errStmt) {
+  const parts = [];
+  let n = 1, part = el("span", errStmt === 1 ? "stmt" : ""), into = part;
+  parts.push(part);
+  for (const m of text.matchAll(BASIC_TOKEN)) {
+    const [t, str, word, , num, colon] = m;
+    if (into !== part) { into.append(t); continue; }       // after REM the rest of the line is the comment
+    if (str) into.append(el("span", "str", str));
+    else if (word && BASIC_WORDS.has(word)) {
+      if (word === "REM") { into = el("span", "rem", word); part.append(into); }
+      else into.append(el("span", "kw", word));
+    } else if (num) into.append(el("span", "n", num));
+    else if (colon) {
+      part.append(":"); n += 1;
+      part = into = el("span", errStmt === n ? "stmt" : ""); parts.push(part);
+    } else into.append(t);
+  }
+  return parts;
+}
+function asmBody(line) {
+  const out = [];
+  let first = true;
+  for (const m of line.matchAll(ASM_TOKEN)) {
+    const [t, str, comment, num, word] = m;
+    if (str) out.push(el("span", "str", t));
+    else if (comment) out.push(el("span", "rem", t));
+    else if (num) out.push(el("span", "n", t));
+    else if (word && m.index === 0) out.push(el("span", "lbl", t));          // column 0: a label
+    else if (word && first) {                                                 // the instruction or directive
+      first = false;
+      out.push(el("span", ASM_DIRECTIVES.has(t.toLowerCase().replace(/^\./, "")) ? "dir" : "kw", t));
+    } else out.push(t);
+  }
+  return out;
+}
+// For each line of the program now: "" (as it was), "added" or "edited" since `old`.
+function changedLines(old, now, basic) {
+  if (basic) {
+    const before = new Map(), plain = new Set();
+    for (const line of old.split(/\r?\n/)) { const m = /^\s*(\d+)\s/.exec(line); m ? before.set(m[1], line) : plain.add(line); }
+    return now.map(line => {
+      const m = /^\s*(\d+)\s/.exec(line);
+      if (!m) return plain.has(line) || !line.trim() ? "" : "added";
+      return !before.has(m[1]) ? "added" : before.get(m[1]) !== line ? "edited" : "";
+    });
+  }
+  const diff = lineDiff(old.replace(/\n$/, ""), now.join("\n")), marks = [];
+  diff.forEach((d, i) => {                    // lineDiff: "del" is only in the program now, "add" only in the old one
+    if (d.kind === "") marks.push("");
+    else if (d.kind === "del") marks.push((diff[i - 1] || {}).kind === "add" || (diff[i + 1] || {}).kind === "add" ? "edited" : "added");
+  });
+  return marks;
+}
 function highlight(text, name) {
   const pre = $("source");
   pre.replaceChildren();
-  const basic = /\.bas$/i.test(name);
-  for (const line of text.replace(/\n$/, "").split(/\r?\n/)) {
+  const basic = /\.bas$/i.test(name), lines = text.replace(/\n$/, "").split(/\r?\n/);
+  const marks = runBase[name] !== undefined && runBase[name] !== text ? changedLines(runBase[name], lines, basic) : [];
+  let changed = 0;
+  lines.forEach((line, i) => {
     const row = el("span", "ln");
+    if (marks[i]) { row.classList.add(marks[i]); row.title = marks[i] === "added" ? "New since the last run" : "Changed since the last run"; changed++; }
     if (basic) {
       const m = /^\s*(\d+)\s?(.*)$/.exec(line);
-      if (line.trimStart().startsWith("#")) { row.append(el("span", "num", ""), el("span", "rem", line)); }
+      if (line.trimStart().startsWith("#")) row.append(el("span", "num", ""), el("span", "rem", line));
       else if (m) {
-        row.append(el("span", "num", m[1]));
-        for (const part of m[2].split(/("[^"]*"?)/)) row.append(part.startsWith('"') ? el("span", "str", part) : part);
+        const err = errorAt && errorAt.file === name && errorAt.line === +m[1];
+        row.dataset.line = m[1];
+        if (err) { row.classList.add("err"); row.title = "The last run stopped here, at statement " + errorAt.stmt; }
+        row.append(el("span", "num", m[1]), ...basicBody(m[2], err ? errorAt.stmt : 0));
+        row.onmouseenter = () => showCells(m[2]);
+        row.onmouseleave = hideCells;
       } else row.append(el("span", "num", ""), line);
     } else {
       row.classList.add("plain");
-      const i = line.indexOf(";");
-      if (i >= 0) row.append(line.slice(0, i), el("span", "rem", line.slice(i))); else row.append(line || " ");
+      row.append(...asmBody(line));
+      if (!line.trim()) row.append(" ");
+      const label = /^([A-Za-z_.@][\w.@]*)/.exec(line);
+      if (label && /\.asm$/i.test(name) && !/^\s*(equ|=)/i.test(line.slice(label[0].length).replace(/^:/, ""))) {
+        const tag = row.querySelector(".lbl");
+        tag.style.cursor = "pointer";
+        tag.title = "Ask the agent to debug from " + label[1];
+        tag.onclick = () => {
+          input.value = `Debug ${name} with a breakpoint at ${label[1]}: run it, stop there, show me the registers and say what you find.`;
+          input.focus(); input.oninput();
+        };
+      }
     }
     pre.append(row);
+  });
+  if (!editing && $("fileNote").textContent !== "running…")
+    $("fileNote").textContent = changed ? changed + (changed === 1 ? " line" : " lines") + " changed since the last run" : "";
+  if (jumpLine !== null) {
+    const row = pre.querySelector(`[data-line="${jumpLine}"]`);
+    jumpLine = null;
+    if (row) flashRow(row);
   }
 }
+function flashRow(row) {
+  row.scrollIntoView({ block: "center" });
+  row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash");
+}
+// A report's place: "2 Variable not found, 30:1" is line 30, statement 1.
+function placeOf(report) {
+  const m = /,\s*(\d+):(\d+)\s*$/.exec(report || "");
+  return m ? { line: +m[1], stmt: +m[2] } : null;
+}
+function noteReport(report, ok, file) {
+  const place = /\.bas$/i.test(file || "") ? placeOf(report) : null;
+  errorAt = !ok && place ? { file, ...place } : null;
+  fileStamp = {}; filesDirty = true;           // draw the listing again with it
+  if (!replaying) files();
+}
+function jumpTo(line) {
+  const program = shownFiles.find(f => f.source && /\.bas$/i.test(f.name));
+  if (editing) return notice("Save or cancel your changes first.");
+  jumpLine = line;
+  if (program && currentFile !== program.name) { currentFile = program.name; pinned = true; }
+  const row = currentFile === (program || {}).name && $("source").querySelector(`[data-line="${line}"]`);
+  if (row) { jumpLine = null; flashRow(row); } else { fileStamp = {}; files(); }
+}
+// Before a run: remember every source as it is, so the listing can mark what changes after it.
+async function snapshotSources() {
+  const names = shownFiles.filter(f => f.source).map(f => f.name);
+  const texts = await Promise.all(names.map(n => fetch("/api/file?name=" + encodeURIComponent(n)).then(r => r.ok ? r.text() : null).catch(() => null)));
+  names.forEach((n, i) => { if (texts[i] !== null) runBase[n] = texts[i]; });
+  fileStamp = {}; files();
+}
+// Where a PRINT AT or PLOT line draws: an outline over those character cells of the live screen.
+function showCells(body) {
+  const img = $("runFrame").hidden ? $("tv") : $("runFrame");          // the picture on show
+  if (img.hidden || !img.naturalWidth || Math.abs(img.naturalWidth / img.naturalHeight - 4 / 3) > 0.02) return;   // a 320 x 240 screen with its border
+  let r, c, w = 1;
+  const at = /\bPRINT\b[^:]*?\bAT\s+(\d+)\s*,\s*(\d+)\s*;\s*("([^"]*))?/.exec(body);
+  const plot = /\bPLOT\s+(?:[A-Z]+\s+\d+\s*;\s*)*(\d+)\s*,\s*(\d+)/.exec(body);
+  if (at) { r = +at[1]; c = +at[2]; if (at[3]) w = Math.max(1, at[4].length); }
+  else if (plot) { c = Math.floor(+plot[1] / 8); r = Math.floor((175 - +plot[2]) / 8); }
+  else return;
+  if (r < 0 || r > 23 || c > 31) return;
+  w = Math.min(w, 32 - c);
+  const box = $("tvBox").getBoundingClientRect(), frame = img.getBoundingClientRect();
+  const scale = Math.min(frame.width / img.naturalWidth, frame.height / img.naturalHeight);
+  const dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
+  const x0 = frame.left - box.left + (frame.width - dw) / 2 + dw * 0.1, y0 = frame.top - box.top + (frame.height - dh) / 2 + dh * 0.1;
+  const cw = dw * 0.8 / 32, ch = dh * 0.8 / 24;
+  Object.assign($("cellbox").style, { left: x0 + c * cw + "px", top: y0 + r * ch + "px", width: w * cw + "px", height: ch + "px" });
+  $("cellbox").hidden = false;
+}
+function hideCells() { $("cellbox").hidden = true; }
 
 // Writing a program yourself: the listing becomes an editor; saving stores it and runs it.
 let editing = false, shownText = "";
@@ -1147,11 +1329,12 @@ $("newName").onkeydown = ev => {
   edit(true, name.endsWith(".bas") ? "10 REM " + name.replace(/\.bas$/, "") + "\n20 PRINT \"hello\"\n" : "");
 };
 async function run(name) {
+  await snapshotSources();
   $("fileNote").textContent = "running…";
   const data = await post("/api/run", { name });
   const report = (/^report: (.*)$/m.exec(data.screen || "") || [])[1];
   $("fileNote").textContent = "";
-  if (report && !report.startsWith("(")) showReport(report, reportOk(report));
+  if (report && !report.startsWith("(")) { showReport(report, reportOk(report)); noteReport(report, reportOk(report), name); }
 }
 $("saveFile").onclick = async () => {
   try {
@@ -1293,6 +1476,251 @@ function divider(bar, name, box, across) {
 divider($("splitChat"), "chat", document.querySelector(".content"), true);
 divider($("splitTv"), "tv", document.querySelector(".right"), false);
 
+// -- the mission: where the request has got to --------------------------------------------------------
+// A bar of phases over the conversation (Brief, Write, Run, Look, Fix, Done), filling as the agent's steps
+// arrive, with the time, cycles, runs and failed runs so far. It follows the person's latest message.
+const PHASES = [["Brief", "var(--accent)"], ["Write", "var(--zx-green)"], ["Run", "var(--zx-green)"],
+                ["Look", "var(--zx-cyan)"], ["Fix", "var(--zx-yellow)"], ["Done", "var(--good)"]];
+let mission = null;
+function missionStep(name) {
+  if (!mission || mission.done) return;
+  const phase = name === "Agent" ? "Brief"
+    : ["Write", "Edit", "assemble"].includes(name) ? (mission.runs ? "Fix" : "Write")
+    : ["run_program", "debug_program"].includes(name) ? "Run"
+    : ["read_screen", "screenshot", "play_test", "press_keys", "type_text"].includes(name) ? "Look" : null;
+  if (!phase) return;
+  if (phase === "Run") mission.runs += 1;
+  mission.reached.add(phase); mission.now = phase;
+}
+const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+function drawMission() {
+  $("mission").hidden = !mission;
+  if (!mission) return;
+  $("phases").replaceChildren(...PHASES.map(([name, colour]) => {
+    const live = running && !mission.done && mission.now === name;
+    const p = el("div", "phase" + (live ? " now" : mission.reached.has(name) ? " done" : ""));
+    p.style.setProperty("--c", colour);
+    p.append(el("i"), el("span", "", name));
+    return p;
+  }));
+  const seconds = mission.done ? mission.seconds || 0 : Math.max(0, Date.now() / 1000 - mission.at);
+  const cycles = mission.done ? mission.cycles : meter && meter.cycles;
+  const facts = [["Elapsed", clock(seconds)]];
+  if (cycles != null) facts.push(["Cycles", fmt(cycles) + (!mission.done && meter && meter.limit != null ? " of " + fmt(meter.limit) : "")]);
+  facts.push(["Runs", String(mission.runs)]);
+  const out = facts.map(([k, v]) => { const f = el("span", "", k + " "); f.append(el("b", "", v)); return f; });
+  if (mission.errors) out.push(el("span", "bad", mission.errors + (mission.errors === 1 ? " failed run" : " failed runs")));
+  $("missionMeta").replaceChildren(...out);
+}
+
+// Finished blocks of four or more steps fold to one line saying what they did; click it to open them.
+function foldGroups() {
+  for (const g of log.querySelectorAll(":scope > .steps:not(.foldable)")) if (g !== group) fold(g);
+  drawMinimap();
+}
+function fold(g) {
+  const rows = [...g.children].filter(n => n.step);
+  if (rows.length < 4) return;
+  const kinds = new Map();
+  let bad = 0, first = Infinity, last = 0;
+  for (const n of rows) {
+    const s = n.step;
+    const kind = s.name === "reads" ? "READS" : ["Write", "Edit", "assemble"].includes(s.name) ? s.d.label.split(" ")[0] : s.d.label;
+    kinds.set(kind, (kinds.get(kind) || 0) + (s.name === "reads" ? s.count || 1 : 1));
+    if (n.classList.contains("bad")) bad += 1;
+    if (s.at) first = Math.min(first, s.at);
+    if (s.doneAt) last = Math.max(last, s.doneAt);
+  }
+  const what = [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => n > 1 ? k + " ×" + n : k).join(" · ");
+  const sum = el("div", "step sum"), row = el("button", "row"), bar = el("i", "bar");
+  bar.style.background = bad ? BAR.red : BAR.grey;
+  row.append(bar, el("span", "lbl", rows.length + " steps"),
+    el("span", "val", what + (bad ? " · " + bad + " failed" : "") + (last > first ? " · " + Math.round(last - first) + " s" : "")));
+  row.title = "Click to show or hide these steps";
+  row.onclick = () => { g.classList.toggle("folded"); drawMinimap(); };
+  sum.append(row);
+  g.prepend(sum);
+  g.classList.add("foldable", "folded");
+}
+
+// The map down the conversation's edge: a tick for every step in its colour (failed ones red) and the part
+// in view; click to go there.
+let mapQueued = false;
+function drawMinimap() {
+  if (mapQueued) return;
+  mapQueued = true;
+  requestAnimationFrame(() => { mapQueued = false; paintMinimap(); });
+}
+function paintMinimap() {
+  const map = $("minimap"), total = log.scrollHeight;
+  map.hidden = total < log.clientHeight * 1.5;
+  if (map.hidden) return;
+  map.style.top = (log.offsetTop + 8) + "px";
+  map.style.bottom = (log.parentElement.clientHeight - log.offsetTop - log.clientHeight + 8) + "px";
+  const h = map.clientHeight, ticks = [];
+  for (const s of log.querySelectorAll(":scope > .steps > .step:not(.sum)")) {
+    const top = s.offsetParent ? s.offsetTop : s.parentElement.offsetTop;   // a folded step: where its block is
+    const tick = el("i");
+    tick.style.top = Math.min(h - 2, top / total * h) + "px";
+    tick.style.background = s.classList.contains("bad") ? "var(--bad)" : s.classList.contains("pending") ? "var(--zxb-yellow)"
+      : (s.step && s.step.bar.style.background) || "var(--idle)";
+    ticks.push(tick);
+  }
+  const view = el("div", "view");
+  view.style.top = log.scrollTop / total * h + "px";
+  view.style.height = Math.max(6, log.clientHeight / total * h) + "px";
+  map.replaceChildren(...ticks, view);
+}
+$("minimap").onclick = ev => {
+  const r = $("minimap").getBoundingClientRect();
+  log.scrollTop = (ev.clientY - r.top) / r.height * log.scrollHeight - log.clientHeight / 2;
+};
+log.addEventListener("scroll", drawMinimap);
+addEventListener("resize", drawMinimap);
+
+// -- the stage: the Spectrum fills the window ---------------------------------------------------------
+// F (or the Stage button, or a double-click on the screen) puts the Spectrum on stage; the room around it
+// takes the colour of its border, and a panel says what the agent is doing. F, Esc or the button leave.
+const onStage = () => document.body.classList.contains("stage");
+function setStage(on) {
+  document.body.classList.toggle("stage", on);
+  $("stageBtn").textContent = on ? "Leave stage" : "Stage";
+  hideCells(); drawKeys(); drawStageSide();
+  if (on) sampleBorder();
+}
+$("stageBtn").onclick = () => setStage(!onStage());
+$("tvBox").ondblclick = () => setStage(!onStage());
+document.addEventListener("keydown", ev => {
+  if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.defaultPrevented) return;
+  const t = ev.target;
+  if (t === $("tvBox") || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;   // typing elsewhere
+  if (ev.key === "f" || ev.key === "F") { ev.preventDefault(); setStage(!onStage()); }
+  else if (ev.key === "Escape" && onStage()) setStage(false);
+});
+function drawStageSide() {
+  if (!onStage()) return;
+  const lbls = el("div", "lbls");
+  for (const s of [...log.querySelectorAll(":scope > .steps > .step:not(.sum)")].slice(-6)) {
+    const item = el("span", "", s.querySelector(".lbl").textContent);
+    item.style.setProperty("--c", s.classList.contains("pending") ? "var(--zxb-yellow)" : (s.step && s.step.bar.style.background) || "var(--idle)");
+    lbls.append(item);
+  }
+  $("stageSide").replaceChildren(el("span", "cap", "Agent"), el("span", "what", $("statusText").textContent),
+    el("span", "cap", "Latest steps"), lbls, el("span", "cap", "F or Esc to leave the stage"));
+}
+// The border's colour, read from the corner of the picture on show a few times a second.
+let sampling = false;
+const sampler = document.createElement("canvas");
+sampler.width = sampler.height = 1;
+async function sampleBorder() {
+  if (sampling) return;
+  sampling = true;
+  const pen = sampler.getContext("2d", { willReadFrequently: true });
+  while (onStage()) {
+    try {
+      const img = $("runFrame").hidden ? $("tv") : $("runFrame");          // the picture on show
+      if (!img.hidden && img.naturalWidth && !document.hidden) {
+        pen.drawImage(img, 2, 2, 1, 1, 0, 0, 1, 1);
+        const [r, g, b] = pen.getImageData(0, 0, 1, 1).data;
+        $("tvBox").style.setProperty("--glow", `rgba(${r}, ${g}, ${b}, .45)`);
+      }
+    } catch (err) { /* the next frame will do */ }
+    await pause(400);
+  }
+  sampling = false;
+  $("tvBox").style.removeProperty("--glow");
+}
+
+// Scanlines, if wanted (remembered on this device).
+function setCrt(on) {
+  $("tvBox").classList.toggle("crt", on);
+  $("crtBtn").classList.toggle("on", on);
+  saved.set("specdev_crt", on ? "1" : null);
+}
+$("crtBtn").onclick = ev => { ev.stopPropagation(); setCrt(!$("tvBox").classList.contains("crt")); };
+
+// -- the keys being pressed: yours as you type, the agent's as it plays ---------------------------------
+// Shown over the bottom of the screen while you type on it, while the agent presses keys or play-tests, and
+// always on the stage. The agent's presses are played here from its script, so their timing is close, not exact.
+const KEY_ROWS = [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
+                  ["A", "S", "D", "F", "G", "H", "J", "K", "L", "ENTER"],
+                  ["CAPS_SHIFT", "Z", "X", "C", "V", "B", "N", "M", "SYMBOL_SHIFT", "SPACE"]];
+const KEY_TEXT = { CAPS_SHIFT: "CAPS", SYMBOL_SHIFT: "SYM", ENTER: "ENTER", SPACE: "SPACE" };
+const agentKeys = new Set();
+let agentPlaying = null;
+function drawKeys() {
+  const pad = $("zxkeys");
+  if (!pad.childElementCount) {
+    for (const keys of KEY_ROWS) {
+      const row = el("div");
+      for (const k of keys) { const cap = el("span", "", KEY_TEXT[k] || k); cap.dataset.key = k; row.append(cap); }
+      pad.append(row);
+    }
+  }
+  const down = new Set([...agentKeys, ...[...held.values()].flat()]);
+  for (const cap of pad.querySelectorAll("span")) cap.classList.toggle("on", down.has(cap.dataset.key));
+  pad.hidden = !(onStage() || document.activeElement === $("tvBox") || agentPlaying);
+}
+function playAgentKeys(script) {            // script: [[keys], frames], a frame being 1/50 s
+  stopAgentKeys();
+  const timers = agentPlaying = [];
+  let t = 0;
+  for (const [keys, frames] of script) {
+    if (keys.length) {
+      timers.push(setTimeout(() => { keys.forEach(k => agentKeys.add(k)); drawKeys(); }, t * 20));
+      timers.push(setTimeout(() => { keys.forEach(k => agentKeys.delete(k)); drawKeys(); }, (t + frames) * 20));
+    }
+    t += frames;
+  }
+  timers.push(setTimeout(stopAgentKeys, t * 20 + 300));
+  drawKeys();
+}
+function stopAgentKeys() {
+  if (agentPlaying) agentPlaying.forEach(clearTimeout);
+  agentPlaying = null; agentKeys.clear();
+  drawKeys();
+}
+const chord = text => String(text).toUpperCase().split("+").filter(Boolean);
+function scriptSteps(script) {               // play_test's script: wait N; hold KEYS N; tap KEYS
+  return String(script || "").split(/[;\n]/).map(p => p.trim()).filter(Boolean).map(p => {
+    let m;
+    if ((m = /^wait\s+(\d+)/i.exec(p))) return [[], +m[1]];
+    if ((m = /^hold\s+(\S+)\s+(\d+)/i.exec(p))) return [chord(m[1]), +m[2]];
+    if ((m = /^tap\s+(\S+)/i.exec(p))) return [chord(m[1]), 3];
+    return null;
+  }).filter(Boolean);
+}
+function pressSteps(keys, hold) {            // press_keys: each chord held a few frames, then let go
+  return (keys || []).flatMap(k => [[chord(k), hold || 3], [[], 3]]);
+}
+
+// -- scrubbing a play-test: move across its picture in the strip to play through the recording ------------
+const decoded = new Map();                   // recording's address -> its frames (or null where it cannot be read)
+function framesOf(url) {
+  if (!decoded.has(url)) decoded.set(url, (async () => {
+    const data = await (await fetch(url)).arrayBuffer();
+    const reader = new ImageDecoder({ data, type: "image/gif" });
+    await reader.tracks.ready;
+    const frames = [];
+    for (let i = 0; i < reader.tracks.selectedTrack.frameCount; i++) frames.push((await reader.decode({ frameIndex: i })).image);
+    return frames;
+  })().catch(() => null));
+  return decoded.get(url);
+}
+async function scrub(url, pic, ev) {
+  const frames = await framesOf(url);
+  if (!frames || !frames.length) return;
+  const r = pic.getBoundingClientRect();
+  const i = Math.min(frames.length - 1, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * frames.length)));
+  const canvas = $("scrub"), frame = frames[i];
+  canvas.width = frame.displayWidth; canvas.height = frame.displayHeight;
+  canvas.getContext("2d").drawImage(frame, 0, 0);
+  canvas.hidden = false;
+  let mark = pic.lastChild && pic.lastChild.tagName === "B" ? pic.lastChild : null;
+  if (!mark) { mark = el("b"); pic.append(mark); }
+  mark.style.width = (i + 1) / frames.length * 100 + "%";
+}
+
 async function start() {
   try { auth = (await (await plainFetch("/api/config")).json()).auth; } catch (err) { /* follow() reports it */ }
   const code = new URLSearchParams(location.search).get("code");
@@ -1305,6 +1733,7 @@ async function start() {
   }
   if (auth) await awake();
   showEmpty();
+  setCrt(saved.get("specdev_crt") === "1");
   follow(); screen(); loadRail();
 }
 start();

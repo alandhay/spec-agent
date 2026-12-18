@@ -6,7 +6,7 @@
 <title>SpecDev</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=Press+Start+2P&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -57,7 +57,12 @@
 
   <main class="content">
     <section class="pane agent">
+      <div class="mission" id="mission" hidden>
+        <div class="phases" id="phases"></div>
+        <div class="mmeta" id="missionMeta"></div>
+      </div>
       <div id="log"></div>
+      <div class="minimap" id="minimap" hidden title="Every step of this conversation: click to go there"></div>
       <div class="attached" id="attached" hidden>
         <img id="attachedImg" alt="The picture you are sending">
         <select id="kind" title="What the picture is">
@@ -93,18 +98,24 @@
               <button id="soundBtn" title="Hear the Spectrum">Sound</button>
               <button id="keysBtn" title="Type on the Spectrum">Keyboard</button>
               <button id="statsBtn" title="Frame rate, latency, memory and processor use">Stats</button>
+              <button id="crtBtn" title="Scanlines, like a television">CRT</button>
             </div>
           </div>
+          <button class="text" id="stageBtn" title="Stage: the Spectrum fills the window (F; Esc to leave)">Stage</button>
           <button id="resetBtn" title="Reset the Spectrum: a clean machine with nothing loaded">Reset</button>
         </div>
         <div class="tv" id="tvBox" tabindex="0" aria-label="The Spectrum's screen: click, then type">
           <img id="tv" alt="The emulator screen" hidden>
           <img id="runFrame" alt="The screen at the end of an earlier run" hidden>
+          <canvas id="scrub" hidden></canvas>
+          <div class="cellbox" id="cellbox" hidden></div>
+          <div class="zxkeys" id="zxkeys" hidden aria-hidden="true"></div>
           <div class="off" id="tvOff"><div>Starts when the agent first runs a program</div></div>
           <button class="frozen" id="backLive" hidden>Back to live</button>
           <div class="report" id="lastReport" hidden></div>
           <div class="hint" id="keyHint">Click to type on the Spectrum</div>
           <div class="stats" id="stats" hidden></div>
+          <div class="stageSide" id="stageSide"></div>
         </div>
         <div class="runs" id="runs" hidden>
           <div class="head"><span>Runs this session</span><span id="runCount"></span></div>
