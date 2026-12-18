@@ -257,7 +257,7 @@ Resources:
         - DeviceName: /dev/sda1
           Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
       Tags:
-        - { Key: Name, Value: specdev }
+        - { Key: Name, Value: !Ref AWS::StackName }
 
   Address:
     Type: AWS::EC2::EIP
@@ -350,7 +350,7 @@ Resources:
     Type: AWS::Cognito::UserPoolDomain
     Properties:
       UserPoolId: !Ref UserPool
-      Domain: !Sub "specdev-${AWS::AccountId}"
+      Domain: !Sub "${AWS::StackName}-${AWS::AccountId}"    # "specdev-..." for the first stack, as before
 
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
@@ -399,6 +399,6 @@ Outputs:
   UserPoolClientId:
     Value: !Ref UserPoolClient
   AuthDomain:
-    Value: !Sub "specdev-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
+    Value: !Sub "${AWS::StackName}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
   DistributionId:
     Value: !Ref Distribution

@@ -53,6 +53,7 @@ python -m specdev.evals --reference    # the eval checks against reference solut
 python -m specdev.prompts [--check]    # copy specdev/spectrum.md into coder.md and spectrum-dev.md
 python deploy/deploy.py                # push the current code to the hosted instance and restart it
 python deploy/update_stack.py          # apply deploy/specdev.yaml changes; refuses anything that would add/remove/replace a resource
+python deploy/pipeline.py status|release [--push]   # two sites (deploy/sites.json): main -> stack specdev (no payments), full = main + payments -> specdev-full
 python tetris/build.py                 # -> tetris/build/tetris.tap and .sna
 python tetris/build.py --test NAME     # scripted self-playing build
 python tetris/tests.py [NAME ...] [-v] # build + run on the emulator; --look decodes the current screen

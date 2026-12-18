@@ -3,7 +3,7 @@
 # the agent builds a program, the instance is put to sleep and woken again.
 #     bash deploy/check.sh            (Git Bash; needs the AWS CLI signed in)
 set -uo pipefail
-out() { aws cloudformation describe-stacks --stack-name specdev --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text --no-cli-pager; }
+out() { aws cloudformation describe-stacks --stack-name "${SPECDEV_STACK:-specdev}" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text --no-cli-pager; }
 URL=$(out Url); URL=${URL%/}; POOL=$(out UserPoolId); CLIENT=$(out UserPoolClientId); INSTANCE=$(out InstanceId)
 WHO=specdev-check@example.com
 PY="$(dirname "$0")/../.venv/Scripts/python.exe"

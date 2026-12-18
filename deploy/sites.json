@@ -1,0 +1,20 @@
+{
+  "about": "The hosted sites: each is one CloudFormation stack (deploy/specdev.yaml) running one branch. deploy/pipeline.py reads this.",
+  "sites": [
+    {
+      "name": "stable",
+      "branch": "main",
+      "stack": "specdev",
+      "domains": ["numbertoobig.com", "numbertoobig.co.uk", "nosuchvariable.com", "nosuchvariable.co.uk"],
+      "about": "The workbench without payments."
+    },
+    {
+      "name": "full",
+      "branch": "full",
+      "stack": "specdev-full",
+      "domains": ["nonsenseinbasic.co.uk"],
+      "about": "Everything: main plus payments (Stripe Checkout) and whatever is being tried before it goes to main.",
+      "follows": ["main"]
+    }
+  ]
+}

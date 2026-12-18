@@ -4,7 +4,8 @@
     python deploy/deploy.py page            publish only the page (no restart, conversations are kept)
     python deploy/deploy.py run "COMMAND"   run a shell command on the instance, as root
 
-Needs the AWS CLI, signed in, and the `specdev` stack (deploy/specdev.yaml) created.
+Needs the AWS CLI, signed in, and the stack (deploy/specdev.yaml) created. The stack is `specdev` unless
+SPECDEV_STACK names another (deploy/sites.json lists the sites; deploy/pipeline.py deploys each from its branch).
 """
 
 from __future__ import annotations
@@ -20,29 +21,38 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STACK = "specdev"
+STACK = os.environ.get("SPECDEV_STACK") or "specdev"
+# The files kept out of the repository (who the MCP person and admins are, the MCP key): in deploy/ here, or
+# where SPECDEV_DEPLOY_CONF says (the pipeline deploys from a temporary checkout that lacks them).
+CONF = Path(os.environ.get("SPECDEV_DEPLOY_CONF") or ROOT / "deploy")
+SUFFIX = "" if STACK == "specdev" else "-" + STACK        # per-stack files: mcp-key.txt, mcp-key-specdev-full.txt
 MODEL = "global.anthropic.claude-sonnet-5"      # Sonnet 5.5 is not enabled on Bedrock in this account yet
 SMALL_MODEL = "global.anthropic.claude-haiku-5-5"
 STARTING_BUDGET = "10"          # dollars a new person can spend before topping up
 STOP_MINUTES = "120"            # the instance switches itself off after this long unused
-MCP_PERSON_FILE = ROOT / "deploy" / "mcp-person.txt"   # kept out of the repository
+MCP_PERSON_FILE = CONF / "mcp-person.txt"   # kept out of the repository
 # Whose workbench assistants use through the MCP server: the sign-in address, from the environment or the
 # file above ("" = no MCP server).
 MCP_PERSON = os.environ.get("SPECDEV_MCP_PERSON") or (MCP_PERSON_FILE.read_text().strip() if MCP_PERSON_FILE.is_file() else "")
-MCP_KEY_FILE = ROOT / "deploy" / "mcp-key.txt"     # the access key in the MCP address; made on first deploy
+MCP_KEY_FILE = CONF / f"mcp-key{SUFFIX}.txt"     # the access key in the MCP address; made on first deploy, one per stack
 # Who may use the admin page: sign-in addresses, one per line, kept out of the repository; else the MCP person.
-ADMINS_FILE = ROOT / "deploy" / "admins.txt"
+ADMINS_FILE = CONF / "admins.txt"
 ADMINS = (ADMINS_FILE.read_text().split() if ADMINS_FILE.is_file() else []) or ([MCP_PERSON] if MCP_PERSON else [])
 
 
 def mcp_settings(out: dict[str, str]) -> list[str]:
     if not MCP_PERSON:
         return []
+    found = subprocess.run(["aws", "cognito-idp", "admin-get-user", "--user-pool-id", out["UserPoolId"], "--username",
+                            MCP_PERSON, "--output", "json", "--no-cli-pager"], capture_output=True, text=True)
+    if found.returncode:                    # each stack has its own sign-ins: not invited to this one (yet)
+        print(f"no MCP server on {STACK}: the MCP person has no sign-in there")
+        return []
     if not MCP_KEY_FILE.is_file():
         import secrets
 
         MCP_KEY_FILE.write_text(secrets.token_urlsafe(24))
-    person = json.loads(aws("cognito-idp", "admin-get-user", "--user-pool-id", out["UserPoolId"], "--username", MCP_PERSON))
+    person = json.loads(found.stdout)
     sub = next(a["Value"] for a in person["UserAttributes"] if a["Name"] == "sub")
     return [f"SPECDEV_MCP_KEY={MCP_KEY_FILE.read_text().strip()}", f"SPECDEV_MCP_USER={sub}",
             f"SPECDEV_URL={out['Url'].rstrip('/')}"]
@@ -152,11 +162,24 @@ def run(instance: str, commands: list[str], timeout: int = 1800) -> int:
     return 0 if state["Status"] == "Success" else 1
 
 
+def record(out: dict[str, str], what: str) -> None:
+    """Note in the bucket which commit is on this stack (deploy/pipeline.py status reads it)."""
+    git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True).stdout.strip()
+    note = {"commit": git("rev-parse", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": bool(git("status", "--porcelain", "--untracked-files=no")), "what": what,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(note, fh)
+    aws("s3", "cp", fh.name, f"s3://{out['Bucket']}/code/deployed-{what}.json", "--content-type", "application/json")
+    Path(fh.name).unlink()
+
+
 def main() -> int:
     out = outputs()
     instance = out["InstanceId"]
     if sys.argv[1:2] == ["page"]:           # only the page changed: nothing is restarted
         publish_page(out)
+        record(out, "page")
         print(f"published the page to {out['Url']}")
         return 0
     start(instance)
@@ -201,7 +224,9 @@ def main() -> int:
         "bash /opt/specdev/app.new/deploy/setup.sh",
     ])
     if status == 0:
-        print(f"\nspecdev is at {out['Url']}")
+        record(out, "code")
+        record(out, "page")
+        print(f"\nspecdev is at {out['Url']} (stack {STACK})")
     return status
 
 

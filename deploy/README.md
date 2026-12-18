@@ -31,6 +31,28 @@ aws cognito-idp admin-create-user --user-pool-id <UserPoolId output> --username 
 
 The last line emails that person a temporary password; repeat it for each person you invite. The address of the site is the stack's `Url` output.
 
+## Two sites: stable and full
+
+There are two stacks from this one template, each running one branch (`deploy/sites.json`):
+
+| Site | Branch | Stack | Domains |
+|---|---|---|---|
+| stable | `main` | `specdev` | numbertoobig.com/.co.uk, nosuchvariable.com/.co.uk |
+| full | `full` | `specdev-full` | nonsenseinbasic.co.uk |
+
+`full` is `main` plus payments (Stripe Checkout, `deploy/PAYMENTS.md`) and anything being tried before it goes to `main`. Work lands on `main`; `full` follows it. Each stack has its own instance, bucket and sign-ins (Cognito pool): someone invited to one is not invited to the other.
+
+```
+python deploy/pipeline.py status            # what each site runs, what is waiting to merge, push or deploy
+python deploy/pipeline.py release --push    # merge main into full, test both, deploy both, push the branches
+python deploy/pipeline.py deploy full       # one site only
+python deploy/pipeline.py page stable       # the page only, no restart
+```
+
+The pipeline works in temporary checkouts, so your own checkout is left alone; a merge that conflicts stops it with nothing changed (resolve it with `git switch full; git merge main`). For one stack by hand, set `SPECDEV_STACK` (default `specdev`) for `deploy.py`, `update_stack.py` and `check.sh`. The MCP key is kept per stack (`deploy/mcp-key-<stack>.txt` beside `mcp-key.txt`), and a stack whose pool lacks the MCP person runs without an MCP server.
+
+A CloudFront domain name can belong to one distribution only, so moving a name between sites means taking it out of one stack's `Aliases` (`update_stack.py Aliases=...`) before giving it to the other, then pointing its Route 53 records at the new distribution.
+
 ## Afterwards
 
 ```
