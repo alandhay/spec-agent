@@ -40,3 +40,18 @@ Both agents on `global.anthropic.claude-sonnet-5`, thinking on (adaptive), as de
 | thinking off | 23/24 | 23.9 | 2,995 |
 
 **Saves nothing.** Adaptive thinking was already thinking very little on these tasks. Thinking stays as deployed.
+
+## Step 2: a model for each agent
+
+- **The settings:** `SPECDEV_LEAD_MODEL` and `SPECDEV_CODER_MODEL`.
+- **The coder's model:** it goes in its `AgentDefinition`. With only the lead's model set, the coder keeps the model both had before (`SPECDEV_MODEL`, else `ANTHROPIC_MODEL`), so moving the lead does not move the coder.
+- **Pricing:** the meter and `_own_usage` already price by model id. Haiku is the rate card's `quick` class and Sonnet its `standard` class; a test checks this. `admin.stats` groups model ids into families, so the dashboard shows Haiku and Sonnet separately.
+
+| | passed | cycles a run | $ a run | output | cache_read | cache_write |
+|---|---|---|---|---|---|---|
+| baseline | 22/24 | 23.2 | 0.075 | 3,095 | 127,761 | 7,587 |
+| lead on Haiku 5.5 | 22/24 | 11.8 | 0.038 | 2,587 | 115,606 | 6,605 |
+
+- **Where the saving comes from:** the lead's tokens now cost Haiku prices, and the lead makes about a third of the calls. The coder's share also fell in this run (output 2,200 → 1,327), but with two runs a task that part is probably noise. The *steer* task alone went from 72 to 13 cycles.
+- **Briefing rules:** the pass rate held, so `prompt.md`'s briefing rules were not changed.
+- **Deployed:** `deploy.py` now sets `SPECDEV_LEAD_MODEL` to its `SMALL_MODEL`.
