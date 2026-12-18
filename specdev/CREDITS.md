@@ -173,7 +173,63 @@ spend that surprised Replit's users. So:
 4. **Refunds for failures.** The log already marks `failed`. Refund 100% of a request that
    errored before doing anything useful. When the agent itself concludes it couldn't make the
    program work, refund 50%, limited to a few times a week.
-5. **No overage, ever.** Packs only. The card is never charged without a click.
+5. **No overage, ever.** The card is never charged without a click: packs are bought one at a time, and a
+   plan (below) charges only its fixed fee, never for what is used beyond its allowance.
+
+## 6a. Plans: a monthly allowance (added 2026-12-18)
+
+Like a Claude subscription: pay monthly or yearly and get cycles every month, or skip it and buy cassettes as
+you go; subscribers can top up with cassettes too. Named after the machines (`credits.PLANS`):
+
+| plan | a month | a year (2 months free) | cycles a month | vs. packs (C30: 1,000 for £10) | request limit | projects at once |
+|---|---|---|---|---|---|---|
+| ZX81 | free | – | 300 welcome + 30 a day | – | 500 | 1 |
+| 16K | £5 | £50 | 600 | +20% | 500 | 1 |
+| 48K (popular) | £12 | £120 | 1,500 | +25% | 1,000 | 2 |
+| 128K | £25 | £250 | 3,300 | +32% | 1,500 | 3 |
+| 128K+ | £50 | £500 | 7,000 | +40% | 2,500 | 5 |
+
+- **Allowance.** Each month's cycles are a grant (`source: "plan"`) that lasts that month and one more
+  (`ROLLOVER_MONTHS`), so at most two months' worth is ever held. Spending takes the soonest to expire first:
+  daily, then the allowance, then bought packs, which never expire, so a subscriber who tops up never loses
+  what they paid for.
+- **Given once a month, only while paid.** `Wallet.allowance` keys each month by subscription and month
+  number and gives it only while `paid_until` (moved on by each paid invoice) is ahead. Asking again adds
+  nothing; moving up mid-month adds the difference; moving down takes nothing back.
+- **Yearly plans** are paid up front but the cycles still come a month at a time, which caps what is owed
+  and stops a year being spent in a week.
+- **Changing and cancelling** happen in Stripe's billing portal: up now (prorated), down and cancel at the
+  end of the period; the plan's cycles already given stay until they expire.
+- **The other perks** (the request limit and projects at once) last `GRACE_S` (3 days) past the paid
+  period while a renewal is collected. The free plan's single project at once is new: before plans
+  everyone had `SPECDEV_MAX_DESKS` (4), which is still the most any plan gets.
+- **Margins**, if a plan's whole allowance is spent (it rarely is): about 61–63% not VAT-registered,
+  53–56% registered. Every plan stays above the 2.2× floor ex VAT at the monthly price. A yearly 128K+
+  that is fully spent while VAT-registered dips to about 1.9×; breakage makes up for it, or yearly plans could
+  be 15% off rather than two months free. The admin dashboard shows each plan's margin (`admin.pricing`).
+- **Not built:** model choice and first-in-line when busy, both offered as perks of the bigger plans in the
+  proposal; a cap on saved projects.
+
+## 6b. Free cycles: the first three months, and again to bring people back (added 2026-12-18)
+
+The welcome (300 cycles, 30 days) and the daily cycles (30 a day) are for a person's first `FREE_MONTHS` (3).
+After that they stop. They come back as a **welcome back**: another 300 cycles and another three months of
+daily cycles. That happens when either:
+
+- the person has made no request for `COMEBACK_MONTHS` (3), or
+- their plan ended that long ago and they have not taken a plan since.
+
+`Wallet.comeback` checks this once a day, when the person's wallet is looked at (`Workspace.budget`). A plan's
+ending brings someone back once. Being away can bring them back again, but only after another three months
+away. Someone who keeps using the workbench without paying gets no more free cycles after the first three
+months. The free plan (ZX81) says so on its card, and the wallet says when the daily cycles end.
+
+Both lengths are settings (`SPECDEV_FREE_MONTHS`, `SPECDEV_COMEBACK_MONTHS`). People who joined more than three
+months before this went live lose their daily cycles straight away.
+
+The forecast (`python -m specdev.forecast`) hardly changes, because it assumes 60% of people stay each
+month, so most active people are in their first three months anyway. The cut saves money in proportion to
+how long free users stay: the cost of a short stay is the welcome itself.
 
 ## 7. Making cycles feel meaningful: per-project cost you can see
 

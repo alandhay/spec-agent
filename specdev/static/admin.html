@@ -100,6 +100,10 @@
     <div class="table small" style="margin-top:12px"><table><thead><tr><th>Pack</th><th>Cycles</th><th>Price</th><th>Card fee</th>
       <th>Cost of its cycles</th><th>Margin</th><th>Sold, 30 days</th></tr></thead>
       <tbody id="packRows"></tbody></table></div>
+    <div class="table small" style="margin-top:12px"><table><thead><tr><th>Plan</th><th>Cycles a month</th>
+      <th>Their cost, all spent</th><th>Monthly: a month → margin</th><th>Annual: a month → margin</th>
+      <th>People: monthly / annual / given</th></tr></thead>
+      <tbody id="planRows"></tbody></table></div>
     <h2 class="part">Where the cost goes, by model</h2>
     <p class="say">Recorded for every request since token logging began. Models are grouped by family (every version of Sonnet together); the ids are listed under each.</p>
     <div class="table small"><table><thead><tr><th>Model</th><th>Requests</th><th>Cost</th><th>Share</th><th>Cost a day, 7 / 30 days</th>
@@ -125,7 +129,7 @@
   </form>
   <div class="table" id="tableBox" hidden>
     <table>
-      <thead><tr><th>Person</th><th>Status</th><th>Last seen</th><th>Projects</th><th>Requests</th>
+      <thead><tr><th>Person</th><th>Status</th><th>Plan</th><th>Last seen</th><th>Projects</th><th>Requests</th>
         <th>Cycles left</th><th>Bought / free</th><th></th></tr></thead>
       <tbody id="people"></tbody>
     </table>
@@ -148,7 +152,7 @@ async function post(path, body) {
   return data;
 }
 
-let grants = [], hosted = false, you = "";
+let grants = [], plans = [], hosted = false, you = "";
 function status(p) {
   if (!hosted) return ["This machine", "ok"];
   if (p.suspended) return ["Suspended", "bad"];
@@ -175,6 +179,17 @@ function row(p) {
       catch (err) { notice(err.message); give.disabled = false; }
     };
     actions.append(pick, give);
+    const planPick = el("select");
+    for (const name of plans) planPick.append(new Option(name === "ZX81" ? "End a given plan" : name + " for a month", name));
+    const givePlan = el("button", "", "Plan");
+    givePlan.onclick = async () => {
+      givePlan.disabled = true;
+      try {
+        await post("/api/admin/plan", { id: p.id, plan: planPick.value, months: 1 });
+        notice((planPick.value === "ZX81" ? "Ended the given plan of " : "Gave " + planPick.value + " for a month to ") + (p.email || p.id), true); load();
+      } catch (err) { notice(err.message); givePlan.disabled = false; }
+    };
+    actions.append(planPick, givePlan);
   }
   if (p.id !== you) {
     const stop = el("button", "", p.suspended ? "Restore" : "Suspend");
@@ -187,19 +202,24 @@ function row(p) {
   }
   const logBtn = el("button", "", "Requests");
   actions.append(logBtn);
-  const cells = [who, state, el("td", "", when(p.last)), el("td", "num", p.projects), el("td", "num", p.requests),
+  const pl = p.plan || {}, planText = !pl.plan || pl.plan === "ZX81" ? "ZX81"
+    : pl.plan + (pl.gift ? " (given)" : pl.billing === "annual" ? " yearly" : "") + (pl.past_due ? " · payment due" : pl.ends ? " · ends" : "");
+  const cells = [who, state, el("td", "", planText), el("td", "", when(p.last)), el("td", "num", p.projects), el("td", "num", p.requests),
                  el("td", "num", a ? a.balance.toLocaleString() : "—"),
                  el("td", "num", a ? a.bought.toLocaleString() + " / " + a.free.toLocaleString() : "—")];
   const last = el("td"); last.append(actions);
   tr.append(...cells, last);
   const logRow = el("tr", "log"); logRow.hidden = true;
-  const logCell = el("td"); logCell.colSpan = 8; logRow.append(logCell);
+  const logCell = el("td"); logCell.colSpan = 9; logRow.append(logCell);
   logBtn.onclick = async () => {
     if (!logRow.hidden) { logRow.hidden = true; return; }
     try {
       const { log } = await (await fetch("/api/admin/log?id=" + encodeURIComponent(p.id))).json();
       const lines = log.map(e => e.request !== undefined
         ? `${e.at}  $${(e.cost || 0).toFixed(3)}${e.cycles !== undefined ? "  " + e.cycles + " cycles" : ""}  ${e.seconds}s  ${e.paused ? "PAUSED  " : ""}${e.failed ? "FAILED  " : ""}${e.request}`
+        : e.subscribed !== undefined || e.plan_given !== undefined
+          ? `${e.at}  ${e.plan_given !== undefined ? "given plan " + e.plan_given + " for " + e.months + " month(s) by " + e.by
+                       : "subscribed to " + e.subscribed + " (" + (e.billing || "monthly") + ")" + (e.free ? ", free" : "") + (e.payment ? "  " + e.payment : "")}`
         : `${e.at}  ${e.grant !== undefined ? "granted " + e.grant + (e.by ? " by " + e.by : "")
                      : (e.taken_back ? "took back " + e.taken_back + " cycles (" + e.why + ")"
                         : "bought " + (e.pack ? e.pack + " (" + e.cycles + " cycles) for " : "") + (e.currency === "gbp" ? "\u00a3" : "$") + e.top_up
@@ -224,6 +244,7 @@ async function load() {
   const data = await r.json();
   if (!r.ok) { $("say").textContent = data.error || r.statusText; return; }
   ({ grants, hosted, you } = data);
+  plans = data.plans || [];
   $("say").textContent = hosted
     ? data.people.length + " people. Suspending someone stops their agent and their sign-in at once."
     : "Your own machine: there is one person and no budgets. Inviting and credit need the hosted workbench.";
@@ -377,6 +398,8 @@ function cyclesPart(p) {
          "about " + dollars(p.given.cost) + " of cost if all spent · " + k(p.owed.free) + " free cycles unspent"),
     tile("Not charged", dollars(t.uncharged_cost), "cost of failed requests refunded · " + k(p.refunded) + " cycles refunded"),
     tile("Packs sold", dollars(p.bought.revenue), k(p.bought.cycles) + " cycles"),
+    tile("Plans", (p.plans || []).reduce((a, x) => a + Object.values(x.people).reduce((b, n) => b + n, 0), 0) + " people",
+         k(p.allowances) + " allowance cycles given · " + k(p.owed.plan) + " unspent"),
   );
   $("classRows").replaceChildren(...Object.entries(p.classes).map(([key, x]) => {
     const tr = el("tr"), r = (c.classes[key] || {}).cycles || {};
@@ -388,6 +411,14 @@ function cyclesPart(p) {
     return tr;
   }));
   simulate(p);
+  $("planRows").replaceChildren(...(p.plans || []).map(x => {
+    const tr = el("tr"), who = x.people || {};
+    const m = b => pounds(x[b].month) + " → " + pounds(x[b].margin) + " (" + Math.round(100 * x[b].margin_share) + "%)";
+    tr.append(el("td", "", x.label), el("td", "num", k(x.cycles)), el("td", "num", pounds(x.cost)),
+              el("td", "num", m("monthly")), el("td", "num", m("annual")),
+              el("td", "num", [who.monthly || 0, who.annual || 0, who.gift || 0].join(" / ")));
+    return tr;
+  }));
   $("packRows").replaceChildren(...p.packs.map(x => {
     const tr = el("tr");
     tr.append(el("td", "", x.label), el("td", "num", k(x.cycles)), el("td", "num", pounds(x.price)), el("td", "num", pounds(x.fee)),

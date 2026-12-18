@@ -280,7 +280,8 @@ Resources:
           import boto3
 
           WANTED = {"checkout.session.completed", "checkout.session.async_payment_succeeded",
-                    "charge.refunded", "charge.dispute.created"}
+                    "charge.refunded", "charge.dispute.created", "invoice.paid", "customer.subscription.created",
+                    "customer.subscription.updated", "customer.subscription.deleted"}
           s3, ec2, ssm = boto3.client("s3"), boto3.client("ec2"), boto3.client("ssm")
           secret = None
 

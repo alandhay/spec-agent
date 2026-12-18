@@ -745,6 +745,7 @@ $("projectRename").onblur = () => rename(true);
 // Hosted, each person has a wallet of cycles that requests are paid from (credits.py): the pill shows what is
 // free to spend, the bar how much of one request's limit that covers. Click it for the wallet.
 const fmt = n => Math.round(n || 0).toLocaleString();
+const day = t => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 const sizeOf = n => n < 100 ? "Sketch" : n < 500 ? "Program" : n < 1500 ? "Game" : "Epic";
 const SPLIT = { writing: ["Writing", "var(--split-writing)"], testing: ["Testing on the Spectrum", "var(--split-testing)"],
                 debugging: ["Debugging", "var(--split-debugging)"], assembling: ["Assembling", "var(--split-assembling)"],
@@ -770,11 +771,13 @@ function drawWallet(w, history) {
   $("walletBig").replaceChildren(fmt(w.available), el("small", "", "cycles to spend"));
   const facts = [];
   if (w.held) facts.push(fmt(w.held) + " held by requests at work");
-  facts.push(fmt(w.bought) + " bought (never run out)  ·  " + fmt(w.free) + " free");
+  facts.push((w.plan_cycles ? fmt(w.plan_cycles) + " from your plan  ·  " : "") + fmt(w.bought) + " bought (never run out)  ·  " + fmt(w.free) + " free");
   if (w.expiring) facts.push(fmt(w.expiring.cycles) + " free cycles go " + new Date(w.expiring.at * 1000)
     .toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
-  facts.push(w.daily + " free cycles every day  ·  a request pauses and asks at " + fmt(w.limit));
+  facts.push((w.daily ? w.daily + " free cycles every day until " + day(w.free_until) + "  ·  " : "") +
+             "a request pauses and asks at " + fmt(w.limit));
   $("walletFacts").replaceChildren(...facts.map(f => el("div", "", f)));
+  drawPlans(w);
   $("packs").previousElementSibling.textContent = w.buy === false
     ? "Cycles are not on sale yet. Ask the workbench's admin if you need more."
     : "Add a cassette of cycles. Bought cycles never run out.";
@@ -795,7 +798,7 @@ function drawWallet(w, history) {
     }
   }
   if (!history) return;
-  const words = { welcome: "Welcome", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
+  const words = { welcome: "Welcome", comeback: "Welcome back", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
                   carried: "Carried over" };
   const takenBack = { refunded: "Taken back: payment refunded", disputed: "Taken back: payment disputed" };
   $("ledger").replaceChildren(...history.filter(e => e.kind !== "opened").slice(0, 30).map(e => {
@@ -808,6 +811,50 @@ function drawWallet(w, history) {
     return row;
   }));
 }
+// Plans (credits.PLANS): a monthly allowance for a monthly or yearly fee. Picking one goes to Stripe's payment page
+// (or, for someone who pays for one already, to its billing page, where plans are changed and cancelled).
+let billing = "monthly";
+function drawPlans(w) {
+  const mine = w.plan || { plan: "ZX81" };
+  $("planBox").hidden = !w.plans || (w.buy === false && mine.plan === "ZX81");
+  if ($("planBox").hidden) return;
+  const spec = w.plans.find(p => p.id === mine.plan) || w.plans[0];
+  $("planSay").textContent = mine.plan === "ZX81"
+    ? "Or take a plan: cycles every month, more than the same money buys in cassettes, and bigger requests."
+    : "Your plan: " + spec.label + ", " + fmt(spec.cycles) + " cycles a month" +
+      (mine.past_due ? ". The last payment did not go through: update your card."
+       : mine.ends ? ", ends " + day(mine.ends) : mine.renews ? ", renews " + day(mine.renews) : "") +
+      (mine.gift ? " (given by the workbench)" : "") + ".";
+  $("planManage").hidden = !mine.manage;
+  for (const b of $("billing").children) b.className = b.dataset.b === billing ? "on" : "";
+  $("plans").replaceChildren(...w.plans.map(p => {
+    const b = el("button", "plan" + (p.id === mine.plan ? " mine" : ""));
+    const price = p.monthly === 0 ? "Free" : billing === "annual" ? "\u00a3" + p.annual + " a year" : "\u00a3" + p.monthly + " a month";
+    b.append(el("b", "", p.label), el("span", "", price),
+             el("span", "", p.cycles ? fmt(p.cycles) + " cycles a month" : "free cycles to start"),
+             el("small", "", p.note + (p.limit > 500 ? " · requests up to " + fmt(p.limit) : "") +
+                             (p.desks > 1 ? " · " + p.desks + " projects at once" : "")));
+    if (p.id === mine.plan) b.append(el("span", "tag", "Yours"));
+    else if (p.popular) b.append(el("span", "tag", "Popular"));
+    b.disabled = p.id === "ZX81" || p.id === mine.plan || w.buy === false;
+    b.onclick = async () => {
+      try {
+        b.disabled = true;
+        const reply = await post("/api/plan", { plan: p.id, billing });
+        if (reply.url) { location.href = reply.url; return; }      // Stripe's payment page or billing portal
+        showBudget(reply.budget); openWallet();
+      } catch (err) { tell(err); } finally { b.disabled = false; }
+    };
+    return b;
+  }));
+}
+for (const b of $("billing").children) b.onclick = () => { billing = b.dataset.b; if (wallet) drawPlans(wallet); };
+$("planManage").onclick = async () => {
+  try {
+    const reply = await post("/api/plan/manage", {});
+    location.href = reply.url;
+  } catch (err) { tell(err); }
+};
 async function openWallet() {
   try {
     const data = await (await fetch("/api/wallet")).json();
@@ -1746,14 +1793,16 @@ async function start() {
 }
 
 // Back from Stripe's payment page: ?paid=<session> (ask the server to check it with Stripe and add the
-// cycles; the webhook adds them anyway if this page never comes back) or ?unpaid=1 (gave up).
+// cycles; the webhook adds them anyway if this page never comes back), ?subscribed=<session> (the same for a
+// plan), ?unpaid=1 (gave up), or from its billing portal: ?plan=1.
 async function paidFor() {
-  const query = new URLSearchParams(location.search), session = query.get("paid");
-  if (!session && !query.has("unpaid")) return;
+  const query = new URLSearchParams(location.search), session = query.get("paid"), plan = query.get("subscribed");
+  if (!session && !plan && !query.has("unpaid") && !query.has("plan")) return;
   history.replaceState(null, "", "/");
-  if (!session) return;
+  if (query.has("plan")) { await openWallet(); return; }       // back from the billing portal
+  if (!session && !plan) return;
   try {
-    const reply = await post("/api/topup/confirm", { session });
+    const reply = plan ? await post("/api/plan/confirm", { session: plan }) : await post("/api/topup/confirm", { session });
     showBudget(reply.budget);
     await openWallet();
   } catch (err) { tell(err); }

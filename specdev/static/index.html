@@ -159,10 +159,15 @@
   </div>
 </div>
 <div class="overlay" id="walletSheet" hidden>
-  <div class="sheet" style="width: min(640px, 100%)">
+  <div class="sheet" style="width: min(760px, 100%)">
     <h2>Your cycles <button class="text" id="closeWallet">Close</button></h2>
     <div class="wallet">
       <div><div class="big" id="walletBig"></div><div class="facts" id="walletFacts"></div></div>
+      <div id="planBox" hidden>
+        <div class="planhead"><div class="facts" id="planSay"></div>
+          <div class="billing" id="billing"><button data-b="monthly" class="on">Monthly</button><button data-b="annual">Yearly · 2 months free</button></div></div>
+        <div class="plans" id="plans"></div>
+        <button class="text" id="planManage" hidden>Change or cancel your plan</button></div>
       <div><div class="facts" style="margin-bottom:8px">Add a cassette of cycles. Bought cycles never run out.</div>
         <div class="packs" id="packs"></div></div>
       <div><div class="facts" style="margin-bottom:4px">Recent</div><div class="ledger" id="ledger"></div></div>

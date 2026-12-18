@@ -28,7 +28,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import admin, credits, mcp, payments, settings
+from . import admin, credits, mcp, payments, settings, subscriptions
 from . import bench as workbench
 from .backup import Backup
 from .projects import SOURCE_TYPES
@@ -383,7 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(403, {"error": "This is for the workbench's administrators."})
                 if url.path == "/api/admin/people":
                     return self._json(200, {"people": admin.people(settings.DATA, POOL_ADMIN, wallet_of if settings.POOL else lambda h: None),
-                                            "you": ws.home.name, "hosted": bool(settings.POOL), "grants": [100, 500, 1000, 5000]})
+                                            "you": ws.home.name, "hosted": bool(settings.POOL), "grants": [100, 500, 1000, 5000],
+                                            "plans": list(credits.PLANS)})
                 if url.path == "/api/admin/stats":
                     live = {"running": running_requests(), "people_online": sum(1 for w in list(WORKSPACES.values()) if w.watching),
                             "desks": sum(len(w.desks) for w in list(WORKSPACES.values())), "machine": ws.stats()}
@@ -475,6 +476,24 @@ class Handler(BaseHTTPRequestHandler):
             wallet(home).grant(amount, "admin", note=str(body.get("note") or "From the workbench"), by=ws.email)
             log_entry(home, {"at": credits.stamp(), "grant": amount, "by": ws.email})
             return {"account": wallet_of(home)}
+        if path == "/api/admin/plan":
+            if not settings.POOL:
+                raise Refused("There are no plans on your own machine.")
+            plan, months = str(body.get("plan", "")), body.get("months", 1)
+            home.mkdir(parents=True, exist_ok=True)
+            BACKUP.restore(user)
+            try:
+                if plan == credits.FREE_PLAN:
+                    subscriptions.end_gift(home)
+                else:
+                    if not isinstance(months, int) or isinstance(months, bool):
+                        raise ValueError("Give a plan for 1 to 24 months.")
+                    state = subscriptions.gift(home, plan, months)
+                    wallet(home).allowance(state)
+            except ValueError as exc:
+                raise Refused(str(exc)) from None
+            log_entry(home, {"at": credits.stamp(), "plan_given": plan, "months": months, "by": ws.email})
+            return {"plan": subscriptions.view(subscriptions.read(home)), "account": wallet_of(home)}
         if path == "/api/admin/suspend":
             on = bool(body.get("suspended"))
             if user == ws.home.name and on:
@@ -589,6 +608,22 @@ class Handler(BaseHTTPRequestHandler):
                 if not ws.hosted:
                     raise Refused("There is no such payment.")
                 reply["added"] = ws.confirm_payment(str(body.get("session", "")))
+                reply["budget"] = ws.budget()
+            elif path == "/api/plan":
+                if not ws.hosted:
+                    raise Refused("There is no such plan.")
+                url = ws.subscribe(str(body.get("plan", "")), str(body.get("billing", "monthly")), self._back())
+                if url:
+                    reply["url"] = url
+                reply["budget"] = ws.budget()
+            elif path == "/api/plan/manage":
+                if not ws.hosted:
+                    raise Refused("There is no subscription to manage.")
+                reply["url"] = ws.manage(self._back())
+            elif path == "/api/plan/confirm":
+                if not ws.hosted:
+                    raise Refused("There is no such subscription.")
+                reply["plan"] = ws.confirm_subscription(str(body.get("session", "")))
                 reply["budget"] = ws.budget()
             else:
                 return self._json(404, {"error": "not found"})
