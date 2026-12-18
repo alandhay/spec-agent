@@ -468,6 +468,15 @@ Resources:
     Properties:
       UserPoolId: !Ref UserPool
       Domain: !Sub "${AWS::StackName}-${AWS::AccountId}"    # "specdev-..." for the first stack, as before
+      ManagedLoginVersion: 2                # the brandable sign-in page (Branding below), not the classic one
+
+  # How the sign-in page looks (managed login, version 2 above). A page client without one gets no sign-in page.
+  Branding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref UserPoolClient
+      UseCognitoProvidedValues: true
 
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient

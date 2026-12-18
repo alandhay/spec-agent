@@ -2,6 +2,7 @@
 
     python deploy/update_stack.py
     python deploy/update_stack.py Aliases=a.com,www.a.com CertificateArn=arn:...   # set parameters
+    python deploy/update_stack.py --allow-add       # also let it add new resources (never remove or replace)
 
 It makes a change set (keeping every parameter, and the image the instance already runs), and
 applies it only if every change is an in-place modification. If anything would be added,
@@ -25,7 +26,8 @@ def cfn(*args: str) -> subprocess.CompletedProcess:
 
 
 def main(argv: list[str]) -> int:
-    given = dict(a.split("=", 1) for a in argv)
+    allow_add = "--allow-add" in argv
+    given = dict(a.split("=", 1) for a in argv if a != "--allow-add")
     out = outputs()
     image = json.loads(aws("ec2", "describe-instances", "--instance-ids", out["InstanceId"]))
     image = image["Reservations"][0]["Instances"][0]["ImageId"]
@@ -54,7 +56,8 @@ def main(argv: list[str]) -> int:
     changes = [c["ResourceChange"] for c in described.get("Changes", [])]
     for c in changes:
         print(f"  {c['LogicalResourceId']:<20} {c['Action']:<8} replacement: {c.get('Replacement') or '-'}")
-    unsafe = [c for c in changes if c["Action"] != "Modify" or c.get("Replacement") not in (None, "", "False")]
+    safe = ("Modify", "Add") if allow_add else ("Modify",)
+    unsafe = [c for c in changes if c["Action"] not in safe or c.get("Replacement") not in (None, "", "False")]
     if unsafe:
         cfn("delete-change-set", "--change-set-name", name)
         print("\nSTOPPED: these changes are not simple in-place updates, so nothing was applied:")
