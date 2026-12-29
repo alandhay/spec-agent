@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import time
@@ -15,6 +16,8 @@ from pathlib import Path
 from .. import credits
 from ..bench import ROOT, Bench, BenchError
 from . import cycles_of, load, score, summarise, table
+
+SECRET_SETTINGS = {"SPECDEV_MCP_KEY", "SPECDEV_STRIPE_KEY"}
 
 
 def verify(task, bench: Bench) -> tuple[list[str], str]:
@@ -36,6 +39,23 @@ def verify(task, bench: Bench) -> tuple[list[str], str]:
     except BenchError as exc:
         return [f"could not run {file}: {exc}"], ""
     return problems, output
+
+
+def rescore(files: list[Path]) -> list[dict]:
+    """Results scored again with the tasks' current checks, from the screens they kept. A play-tested task, or a
+    run that made no program or timed out, keeps its problems (they cannot be judged again from the screen)."""
+    tasks = {t.id: t for t in load()}
+    out = []
+    for path in files:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            r = json.loads(line)
+            task = tasks.get(r["task"])
+            if task and r.get("screen") and not task.check.get("play"):
+                kept = [p for p in r["problems"] if p.startswith(("no program", "could not run", "the agent was still"))]
+                r["problems"] = kept + score(task.check, r["screen"])
+                r["passed"] = not r["problems"]
+            out.append(r)
+    return out
 
 
 def run_reference(task, folder: Path) -> dict:
@@ -98,7 +118,10 @@ def run_agent(task, folder: Path, timeout: float) -> dict:
     return {"task": task.id, "kind": task.kind, "passed": not problems, "problems": problems,
             "cycles": cycles_of(record) if record else None, "usd": record.get("cost"),
             "seconds": seconds, "calls": record.get("calls"), "tools": record.get("tools"),
-            "tokens": record.get("tokens"), "card": credits.card().version, "errors": errors,
+            "tokens": record.get("tokens"), "models": record.get("models"), "roles": record.get("roles"),
+            "contexts": record.get("contexts"),
+            "vendor_usd": round(credits.card().vendor_usd(record.get("models") or {}), 4) if record else None,
+            "card": credits.card().version, "errors": errors,
             "unfinished": bool(record.get("unfinished")), "screen": output,
             "files": sorted(p.name for p in programs.iterdir() if p.is_file())}
 
@@ -111,7 +134,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=900, help="seconds the agent may take on a task")
     parser.add_argument("--out", type=Path, default=ROOT / "data" / "evals", help="where results are written")
     parser.add_argument("--keep", action="store_true", help="keep each run's folder (printed)")
+    parser.add_argument("--label", default="", help="a name for this run (in the results file's name and records)")
+    parser.add_argument("--rescore", nargs="+", type=Path, metavar="RESULTS",
+                        help="score results files again with the current checks (no agent, no emulator) and summarise")
     args = parser.parse_args(argv)
+    if args.rescore:
+        print(table(summarise(rescore(args.rescore))))
+        return 0
+    label = "".join(c for c in args.label if c.isalnum() or c in "-_.")
 
     tasks = load()
     if args.tasks:
@@ -120,13 +150,18 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"no such task: {', '.join(sorted(unknown))}")
         tasks = [t for t in tasks if t.id in args.tasks]
     args.out.mkdir(parents=True, exist_ok=True)
-    log = args.out / f"results-{time.strftime('%Y%m%d-%H%M%S')}{'-reference' if args.reference else ''}.jsonl"
+    log = args.out / (f"results-{time.strftime('%Y%m%d-%H%M%S')}{'-reference' if args.reference else ''}"
+                      f"{'-' + label if label else ''}.jsonl")
+    # what the run was made with: the settings that change the agent (models, thinking, the cost levers)
+    setup = {k: v for k, v in sorted(os.environ.items())
+             if k.startswith("SPECDEV_") and k not in SECRET_SETTINGS or k in ("ANTHROPIC_MODEL",)}
     results = []
     for task in tasks:
         for n in range(1 if args.reference else args.repeat):
             folder = Path(tempfile.mkdtemp(prefix=f"eval-{task.id}-"))
             result = run_reference(task, folder) if args.reference else run_agent(task, folder, args.timeout)
             result["run"] = n + 1
+            result["label"], result["setup"] = label, setup
             results.append(result)
             with open(log, "a", encoding="utf-8") as out:
                 out.write(json.dumps(result) + "\n")

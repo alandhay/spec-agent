@@ -76,27 +76,47 @@ def test_a_new_wallet_has_the_welcome_grant(tmp_path):
 def test_old_budgets_carry_over_at_their_selling_value(tmp_path):
     wallet = credits.Wallet(tmp_path, carried_usd=2.5, now=Clock())
     summary = wallet.summary()
-    assert summary["balance"] == 750 and summary["bought"] == 750   # $2.50 of cost sells for 750 cycles; never expires
+    sells_for = round(2.5 * credits.card().markup / credits.card().cycle_usd)   # 1,250 at the 5x card
+    assert summary["balance"] == sells_for and summary["bought"] == sells_for  # $2.50 of cost, at its selling value; never expires
     assert credits.Wallet(tmp_path / "x", carried_usd=0, now=Clock()).balance() == 0
 
 
-def test_spending_takes_the_soonest_to_expire_first(tmp_path):
-    clock = Clock()
+def test_spending_takes_the_soonest_to_expire_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(credits, "WEEKLY", 50)
+    clock = Clock()                                               # a Friday
     wallet = credits.Wallet(tmp_path, carried_usd=0, now=clock)
     wallet.buy("C15")                                             # 500, never expires
     wallet.grant(100, "reward", days=30)
-    wallet.daily()                                                # 30, gone at midnight
-    assert wallet.daily() is None                                 # once a day
-    assert wallet.balance() == 630
+    wallet.weekly()                                               # 50, gone at the end of the week
+    assert wallet.weekly() is None                                # once a week
+    assert wallet.balance() == 650
     assert wallet.hold("p1", 200) == 200
-    assert wallet.available() == 430
-    charge = wallet.settle("p1", 150, {"request": "x"})
-    assert charge["cycles"] == 150 and list(charge["draws"].values()) == [30, 100, 20]   # daily, reward, then bought
+    assert wallet.available() == 450
+    charge = wallet.settle("p1", 170, {"request": "x"})
+    assert charge["cycles"] == 170 and list(charge["draws"].values()) == [50, 100, 20]   # weekly, reward, then bought
     left = {g["source"]: g["left"] for g in wallet.grants()}
-    assert left == {"pack": 480, "reward": 0, "daily": 0}
+    assert left == {"pack": 480, "reward": 0, "weekly": 0}
     assert wallet.available() == 480
-    clock.t += credits.DAY
-    assert wallet.daily() is not None and wallet.balance() == 510
+    clock.t += credits.DAY                                        # Saturday: still the same week
+    assert wallet.weekly() is None and wallet.balance() == 480
+    clock.t += 3 * credits.DAY                                    # Tuesday: a new week
+    assert wallet.weekly() is not None and wallet.balance() == 530
+
+
+def test_weekly_cycles_do_not_carry_over(tmp_path, monkeypatch):
+    monkeypatch.setattr(credits, "WEEKLY", 50)
+    clock = Clock()                                               # Friday 08:00 UTC
+    wallet = credits.Wallet(tmp_path, carried_usd=0, now=clock)
+    grant = wallet.weekly()
+    assert grant["week"] == credits.week_of(clock.t)
+    assert abs(grant["expires"] % (7 * credits.DAY) - 4 * credits.DAY) < 1   # Monday 00:00 UTC (epoch was a Thursday)
+    assert wallet.balance() == 50                                 # none of it spent...
+    clock.t = grant["expires"] + 1                                # ...and the week ends
+    assert wallet.balance() == 0
+    wallet.weekly()
+    assert wallet.balance() == 50                                 # a fresh 50, not 100
+    monkeypatch.setattr(credits, "WEEKLY", 0)
+    assert credits.Wallet(tmp_path / "x", carried_usd=0, now=clock).weekly() is None
 
 
 def test_a_charge_never_goes_past_the_hold(tmp_path):
@@ -189,6 +209,64 @@ def test_the_meter_pauses_a_request_at_its_limit():
     asyncio.run(go())
 
 
+# -- long prompts (Haiku 5.5 costs more for a call whose prompt is over 100,000 tokens) -------------
+
+HAIKU = "global.anthropic.claude-haiku-5-5"
+
+
+def haiku_call(mid, prompt, output=1, model=HAIKU):
+    return SimpleNamespace(usage={"input_tokens": 1000, "cache_read_input_tokens": prompt - 1000, "output_tokens": output},
+                           model=model, message_id=mid)
+
+
+def test_long_prompt_tokens_cost_the_long_rates():
+    card = credits.RateCard.load()
+    assert card.long_over(HAIKU) == 100_000 and card.long_over(SONNET) is None
+    quick = card.classes["quick"]
+    assert all(quick["long"]["vendor"][k] == pytest.approx(5 * quick["vendor"][k]) for k in credits.TOKEN_KINDS)
+    usual = {"output": 1000, "cache_read": 300_000}
+    part = {HAIKU: {**usual, "long": {"output": 400, "cache_read": 200_000}}}
+    assert card.vendor_usd(part) == pytest.approx((600 * 0.5 + 400 * 2.5 + 100_000 * 0.01 + 200_000 * 0.05) / 1e6)
+    assert card.cycles(part) == pytest.approx(card.vendor_usd(part) * card.markup / card.cycle_usd)
+    assert card.cycles({SONNET: {**usual, "long": usual}}) == card.cycles({SONNET: usual})     # one price: no difference
+
+
+def test_the_card_check_covers_the_long_rates():
+    data = json.loads(json.dumps(credits.RateCard.load().data))
+    data["classes"]["quick"]["long"]["cycles"] = data["classes"]["quick"]["cycles"]            # the old mistake
+    assert len(credits.RateCard(data).check()) == len(credits.TOKEN_KINDS)
+
+
+def test_the_meter_judges_each_call_by_its_own_prompt():
+    session = bare_session()
+    session._price, session.limit, session._paused, session._metered = credits.card().cycles, None, False, {}
+    session._lock = __import__("threading").Lock()
+    session._changed = __import__("threading").Condition(session._lock)
+    session.version = 0
+    for call in (haiku_call("a", 60_000), haiku_call("b", 100_000)):      # 160,000 between them, neither over
+        session._meter(call)
+    assert "long" not in session.metered_models()[HAIKU]
+    session._meter(haiku_call("c", 100_001, 7))
+    session._meter(haiku_call("c", 100_001, 7))                          # repeated: counted once
+    assert session.metered_models()[HAIKU]["long"] == {"input": 1000, "cache_read": 99_001, "cache_write": 0, "output": 7}
+    assert session.spent == credits.card().cycles(session.metered_models())
+
+
+def test_the_final_charge_keeps_the_long_part_and_shares_out_the_output():
+    session = bare_session()
+    session._metered = {c.message_id: (c.model, c.usage) for c in
+                        (haiku_call("a", 60_000, model="claude-haiku-5-5"), haiku_call("b", 150_000, model="claude-haiku-5-5"))}
+    session._call_output = {"a": 300, "b": 900}                          # final counts, from the stream
+    message = result(0.01, 0, 0)
+    message.model_usage = {HAIKU: {"costUSD": 0.01, "inputTokens": 2000, "cacheReadInputTokens": 208_000,
+                                   "cacheCreationInputTokens": 0, "outputTokens": 1200}}
+    used = session._own_usage(message)
+    assert used["models"][HAIKU]["long"] == {"input": 1000, "cache_read": 149_000, "cache_write": 0, "output": 900}
+    assert used["tokens"] == {"input": 2000, "cache_read": 208_000, "cache_write": 0, "output": 1200}   # all, once
+    assert credits.card().cycles(used["models"]) == pytest.approx(
+        credits.card().vendor_usd(used["models"]) * credits.card().markup / credits.card().cycle_usd, rel=0.01)
+
+
 # -- the admin's figures -----------------------------------------------------------------------
 
 def test_pricing_shows_markup_owed_and_given(tmp_path, monkeypatch):
@@ -249,13 +327,13 @@ def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monk
 
     def person(email):
         ws = server.Workspace.__new__(server.Workspace)
-        ws.hosted, ws.email, ws.home, ws._daily = True, email, tmp_path / email, None
+        ws.hosted, ws.email, ws.home, ws._weekly = True, email, tmp_path / email, None
         ws.wallet = credits.Wallet(ws.home, carried_usd=0)
         return ws
 
     monkeypatch.setattr(settings, "ADMINS", {"boss@example.com"})
     monkeypatch.setattr(settings, "FREE_PACKS", False)
-    monkeypatch.setattr(credits, "DAILY", 0)                     # no free cycles today, to reach the gate
+    monkeypatch.setattr(credits, "WEEKLY", 0)                    # no free cycles this week, to reach the gate
     alice = person("alice@example.com")
     with pytest.raises(server.Refused):
         alice.top_up("C90")
@@ -267,3 +345,27 @@ def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monk
     monkeypatch.setattr(settings, "FREE_PACKS", True)              # a test stack
     alice.top_up("C15")
     assert alice.wallet.balance() == 500
+
+
+def test_a_request_records_its_tokens_by_role_and_the_coders_contexts():
+    session = bare_session()
+    session._calls = {"lead": {"a"}, "coder": {"b", "c"}}
+    session._roles = {"a": "lead", "b": "coder", "c": "coder"}
+    session._contexts = {"toolu_1"}
+    session._metered = {"a": (SONNET, {"output_tokens": 10, "cache_creation_input_tokens": 100}),
+                        "b": (SONNET, {"output_tokens": 20, "cache_creation_input_tokens": 3000}),
+                        "c": (SONNET, {"output_tokens": 5, "cache_read_input_tokens": 3000})}
+    split = session._split()
+    assert split["calls"] == {"lead": 1, "coder": 2} and split["contexts"] == 1
+    assert split["roles"]["lead"] == {"input": 0, "cache_read": 0, "cache_write": 100, "output": 10}
+    assert split["roles"]["coder"] == {"input": 0, "cache_read": 3000, "cache_write": 3000, "output": 25}
+
+
+def test_the_role_split_takes_output_from_the_stream_and_the_result():
+    session = bare_session()
+    session._calls, session._contexts = {"lead": {"a"}, "coder": {"b"}}, {"t"}
+    session._roles = {"a": "lead", "b": "coder"}
+    session._metered = {"a": (SONNET, {"output_tokens": 2}), "b": (SONNET, {"output_tokens": 3})}
+    session._streamed = {"lead": 400, "coder": 0}
+    split = session._split(output=1500)
+    assert split["roles"]["lead"]["output"] == 400 and split["roles"]["coder"]["output"] == 1100

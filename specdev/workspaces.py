@@ -367,7 +367,7 @@ class Workspace:
         self.email = ""                     # hosted: the sign-in address, from the token
         self._cpu: tuple[float, float] | None = None
         self.wallet = wallet(self.home) if self.hosted else None
-        self._daily = ""                    # the day today's free cycles were given
+        self._weekly = ""                   # the week this week's free cycles were given
         self.desk_for(self.library.current)
 
     # -- desks ---------------------------------------------------------------------
@@ -454,10 +454,10 @@ class Workspace:
         """This person's cycles, for the page; None where there are none (your own machine)."""
         if not self.hosted:
             return None
-        today = time.strftime("%Y-%m-%d", time.gmtime())
-        if self._daily != today:
-            self._daily = today
-            self.wallet.daily()
+        week = credits.week_of(time.time())
+        if self._weekly != week:
+            self._weekly = week
+            self.wallet.weekly()
         return {**self.wallet.summary(), "buy": self.can_buy}
 
     @property
