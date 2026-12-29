@@ -295,3 +295,21 @@ def test_the_webhook_lambda_keeps_signed_events_and_wakes_the_instance(monkeypat
     assert json.loads(s3.objects["payments/inbox/evt_9.json"])["id"] == "evt_9" and started == [["i-123"]]
     other = json.dumps({"id": "evt_10", "type": "customer.created"}).encode()
     assert call(other, sign(other))["body"] == "ignored" and "payments/inbox/evt_10.json" not in s3.objects
+
+
+def test_the_key_is_read_from_ssm_in_the_region_the_deploy_sets(monkeypatch):
+    asked = {}
+
+    def client(name, region_name=None):
+        asked.update(name=name, region=region_name)
+        return types.SimpleNamespace(get_parameter=lambda Name, WithDecryption: {"Parameter": {"Value": "rk_test_y\n"}})
+
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=client))
+    monkeypatch.setenv("AWS_REGION", "us-east-1")               # and no AWS_DEFAULT_REGION, as in /etc/specdev.env
+    monkeypatch.setattr(settings, "STRIPE_KEY", "")
+    monkeypatch.setattr(settings, "STRIPE_KEY_PARAM", "/specdev/stripe/secret-key")
+    payments.forget_key()
+    try:
+        assert payments.stripe().key == "rk_test_y" and asked == {"name": "ssm", "region": "us-east-1"}
+    finally:
+        payments.forget_key()

@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -259,8 +260,9 @@ def stripe() -> Stripe | None:
                 try:
                     import boto3
 
-                    key = boto3.client("ssm").get_parameter(Name=settings.STRIPE_KEY_PARAM,
-                                                            WithDecryption=True)["Parameter"]["Value"]
+                    # boto3 does not read AWS_REGION, which is the one the deploy sets (for Claude Code)
+                    ssm = boto3.client("ssm", region_name=os.environ.get("AWS_REGION") or None)
+                    key = ssm.get_parameter(Name=settings.STRIPE_KEY_PARAM, WithDecryption=True)["Parameter"]["Value"]
                 except Exception as exc:  # no parameter yet, no permission: not on sale, and say why once
                     print(f"payments: no Stripe key from {settings.STRIPE_KEY_PARAM}: {exc}", flush=True)
                     key = ""
