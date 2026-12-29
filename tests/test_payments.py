@@ -57,7 +57,7 @@ def stripe(monkeypatch, tmp_path):
     fake = FakeStripe()
     monkeypatch.setattr(settings, "DATA", tmp_path)
     monkeypatch.setattr(settings, "STRIPE_TERMS", False)
-    monkeypatch.setattr(credits, "DAILY", 0)
+    monkeypatch.setattr(credits, "WEEKLY", 0)
     monkeypatch.setattr(payments, "_stripe", payments.Stripe("rk_test_x", send=fake))
     yield fake
     payments.forget_key()
@@ -65,7 +65,7 @@ def stripe(monkeypatch, tmp_path):
 
 def person_ws(home: Path, email="alice@example.com"):
     ws = workspaces.Workspace.__new__(workspaces.Workspace)
-    ws.hosted, ws.email, ws.home, ws._daily = True, email, home, None
+    ws.hosted, ws.email, ws.home, ws._free_day = True, email, home, None
     ws.wallet = workspaces.wallet(home)
     return ws
 

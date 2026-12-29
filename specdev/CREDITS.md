@@ -129,8 +129,10 @@ and the resentment that expiry brings):
 
 Free cycles **do** expire:
 - Welcome: 300 cycles on sign-up, valid for 30 days. That is enough for 2–3 small programs.
-- Daily: a refill up to 30 cycles a day, which does not accumulate (the Suno model). It covers
-  a tweak or two, so people have a reason to come back without anyone feeling punished.
+- Weekly: 50 cycles each week (from Monday 00:00 UTC, `SPECDEV_WEEKLY_CYCLES`), gone at the end of the
+  week, so nothing carries over. It covers a tweak or two, so people have a reason to come back without
+  anyone feeling punished. (Until Dec 2026 this was 30 a day, which cost about a third of what an
+  average active person paid.)
 
 ## 5. The ledger
 
@@ -139,14 +141,14 @@ cache, `ledger.jsonl` as the truth):
 
 ```json
 {"at": "...", "kind": "grant",  "source": "pack:C30", "cycles": 1000, "expires": null, "payment": "pi_..."}
-{"at": "...", "kind": "grant",  "source": "daily",    "cycles": 30,   "expires": "2027-01-03T00:00Z"}
+{"at": "...", "kind": "grant",  "source": "weekly",   "cycles": 50,   "expires": "2027-01-04T00:00Z", "week": "2026-W53"}
 {"at": "...", "kind": "hold",   "request": "r123", "cycles": 300}
 {"at": "...", "kind": "charge", "request": "r123", "project": "2026...", "cycles": 112,
  "rates": "2027-01", "usage": {"standard": {"cache_read": 41000, "output": 1900, "...": 0}}}
 {"at": "...", "kind": "refund", "request": "r123", "cycles": 56, "reason": "failed"}
 ```
 
-- Spend draws on the grant that **expires soonest** first: daily, then welcome, then bought.
+- Spend draws on the grant that **expires soonest** first: weekly, then welcome, then bought.
 - **Hold, then settle.** Today `_gate` checks only that `remaining > 0`, so a $2 request can
   start with 1¢ left and leave the balance negative. Instead, hold the person's cap at the start
   and charge the real amount at the end.
@@ -183,7 +185,7 @@ you go; subscribers can top up with cassettes too. Named after the machines (`cr
 
 | plan | a month | a year (2 months free) | cycles a month | vs. packs (C30: 1,000 for £10) | request limit | projects at once |
 |---|---|---|---|---|---|---|
-| ZX81 | free | – | 300 welcome + 30 a day | – | 500 | 1 |
+| ZX81 | free | – | 300 welcome + 50 a week for three months | – | 500 | 1 |
 | 16K | £5 | £50 | 600 | +20% | 500 | 1 |
 | 48K (popular) | £12 | £120 | 1,500 | +25% | 1,000 | 2 |
 | 128K | £25 | £250 | 3,300 | +32% | 1,500 | 3 |
@@ -191,7 +193,7 @@ you go; subscribers can top up with cassettes too. Named after the machines (`cr
 
 - **Allowance.** Each month's cycles are a grant (`source: "plan"`) that lasts that month and one more
   (`ROLLOVER_MONTHS`), so at most two months' worth is ever held. Spending takes the soonest to expire first:
-  daily, then the allowance, then bought packs, which never expire, so a subscriber who tops up never loses
+  weekly, then the allowance, then bought packs, which never expire, so a subscriber who tops up never loses
   what they paid for.
 - **Given once a month, only while paid.** `Wallet.allowance` keys each month by subscription and month
   number and gives it only while `paid_until` (moved on by each paid invoice) is ahead. Asking again adds
@@ -203,18 +205,17 @@ you go; subscribers can top up with cassettes too. Named after the machines (`cr
 - **The other perks** (the request limit and projects at once) last `GRACE_S` (3 days) past the paid
   period while a renewal is collected. The free plan's single project at once is new: before plans
   everyone had `SPECDEV_MAX_DESKS` (4), which is still the most any plan gets.
-- **Margins**, if a plan's whole allowance is spent (it rarely is): about 61–63% not VAT-registered,
-  53–56% registered. Every plan stays above the 2.2× floor ex VAT at the monthly price. A yearly 128K+
-  that is fully spent while VAT-registered dips to about 1.9×; breakage makes up for it, or yearly plans could
-  be 15% off rather than two months free. The admin dashboard shows each plan's margin (`admin.pricing`).
+- **Margins** at the 5× card (2027-02), if a plan's whole allowance is spent (it rarely is): 75–77% not
+  VAT-registered, 70–72% registered. Every plan stays above the 2.2× floor ex VAT, yearly ones too (the lowest
+  is a yearly 128K+, about 3.1×). The admin dashboard shows each plan's margin (`admin.pricing`).
 - **Not built:** model choice and first-in-line when busy, both offered as perks of the bigger plans in the
   proposal; a cap on saved projects.
 
 ## 6b. Free cycles: the first three months, and again to bring people back (added 2026-12-18)
 
-The welcome (300 cycles, 30 days) and the daily cycles (30 a day) are for a person's first `FREE_MONTHS` (3).
+The welcome (300 cycles, 30 days) and the weekly cycles (50 a week) are for a person's first `FREE_MONTHS` (3).
 After that they stop. They come back as a **welcome back**: another 300 cycles and another three months of
-daily cycles. That happens when either:
+weekly cycles. That happens when either:
 
 - the person has made no request for `COMEBACK_MONTHS` (3), or
 - their plan ended that long ago and they have not taken a plan since.
@@ -222,12 +223,12 @@ daily cycles. That happens when either:
 `Wallet.comeback` checks this once a day, when the person's wallet is looked at (`Workspace.budget`). A plan's
 ending brings someone back once. Being away can bring them back again, but only after another three months
 away. Someone who keeps using the workbench without paying gets no more free cycles after the first three
-months. The free plan (ZX81) says so on its card, and the wallet says when the daily cycles end.
+months. The free plan (ZX81) says so on its card, and the wallet says when the weekly cycles end.
 
 Both lengths are settings (`SPECDEV_FREE_MONTHS`, `SPECDEV_COMEBACK_MONTHS`). People who joined more than three
-months before this went live lose their daily cycles straight away.
+months before this went live lose their free cycles straight away.
 
-The forecast (`python -m specdev.forecast`) hardly changes, because it assumes 60% of people stay each
+The three-month limit hardly changes the forecast (`python -m specdev.forecast`), because it assumes 60% of people stay each
 month, so most active people are in their first three months anyway. The cut saves money in proportion to
 how long free users stay: the cost of a short stay is the welcome itself.
 
@@ -302,7 +303,7 @@ for admins; (2) hold/settle and the per-request cap; (3) badge, timeline, estima
 
 ## Status (2026-12-13)
 
-Built: `credits.py` (rate card, wallet ledger, packs, welcome/daily grants, holds, settle, refunds, carry-over),
+Built: `credits.py` (rate card, wallet ledger, packs, welcome/weekly grants, holds, settle, refunds, carry-over),
 `rates.json` (card 2027-01; vendor prices must be checked against the current price sheet before going live),
 per-request usage taken from the SDK's running totals, the live meter and pause at the per-request limit with a
 "Carry on" button, the cycles pill and wallet sheet, estimates as you type, project cycles, size class and

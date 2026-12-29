@@ -78,11 +78,11 @@ def test_plan_of_is_the_free_plan_unless_paid_up_and_in_good_standing():
 # -- the allowance ---------------------------------------------------------------------------------
 
 @pytest.fixture
-def no_daily(monkeypatch):
-    monkeypatch.setattr(credits, "DAILY", 0)
+def no_weekly(monkeypatch):
+    monkeypatch.setattr(credits, "WEEKLY", 0)
 
 
-def test_a_months_allowance_is_given_once_and_lasts_a_month_more(tmp_path, no_daily):
+def test_a_months_allowance_is_given_once_and_lasts_a_month_more(tmp_path, no_weekly):
     clock = Clock(T0 + 60)
     w = credits.Wallet(tmp_path, carried_usd=0, now=clock)
     state = sub_state(months=2)
@@ -98,7 +98,7 @@ def test_a_months_allowance_is_given_once_and_lasts_a_month_more(tmp_path, no_da
     assert w.balance() == 1500
 
 
-def test_moving_up_a_plan_gives_the_difference_and_down_takes_nothing(tmp_path, no_daily):
+def test_moving_up_a_plan_gives_the_difference_and_down_takes_nothing(tmp_path, no_weekly):
     w = credits.Wallet(tmp_path, carried_usd=0, now=Clock(T0 + 60))
     w.allowance(sub_state(plan="16K"))
     more = w.allowance(sub_state(plan="128K"))
@@ -107,7 +107,7 @@ def test_moving_up_a_plan_gives_the_difference_and_down_takes_nothing(tmp_path, 
     assert w.balance() == 3300
 
 
-def test_nothing_is_given_unpaid_lapsed_or_before_it_starts(tmp_path, no_daily):
+def test_nothing_is_given_unpaid_lapsed_or_before_it_starts(tmp_path, no_weekly):
     w = credits.Wallet(tmp_path, carried_usd=0, now=Clock(T0 + 60))
     assert w.allowance(sub_state(status="past_due")) is None
     assert w.allowance(sub_state(status="incomplete")) is None
@@ -118,18 +118,18 @@ def test_nothing_is_given_unpaid_lapsed_or_before_it_starts(tmp_path, no_daily):
     assert w.balance() == 0
 
 
-def test_spending_takes_daily_then_the_plan_then_bought_packs(tmp_path, monkeypatch):
-    monkeypatch.setattr(credits, "DAILY", 30)
+def test_spending_takes_weekly_then_the_plan_then_bought_packs(tmp_path, monkeypatch):
+    monkeypatch.setattr(credits, "WEEKLY", 50)
     w = credits.Wallet(tmp_path, carried_usd=0, now=Clock(T0 + 60))
     w.buy("C15")
     w.allowance(sub_state(plan="16K"))
-    w.daily()
+    w.weekly()
     w.hold("r", 2000)
     w.settle("r", 100, {"request": "x"})
     left = {g["source"]: g["left"] for g in w.grants()}
-    assert left == {"pack": 500, "plan": 530, "daily": 0}
+    assert left == {"pack": 500, "plan": 550, "weekly": 0}
     summary = w.summary(limit=1000)
-    assert summary["plan_cycles"] == 530 and summary["bought"] == 500 and summary["free"] == 0
+    assert summary["plan_cycles"] == 550 and summary["bought"] == 500 and summary["free"] == 0
     assert summary["limit"] == 1000 and [p["id"] for p in summary["plans"]] == list(credits.PLANS)
 
 
@@ -205,7 +205,7 @@ def test_an_older_event_does_not_undo_a_newer_one(tmp_path):
     assert state["status"] == "canceled" and credits.plan_of(state, T0)["id"] == "ZX81"
 
 
-def test_an_annual_plan_gives_a_month_at_a_time(tmp_path, no_daily):
+def test_an_annual_plan_gives_a_month_at_a_time(tmp_path, no_weekly):
     subscriptions.apply_subscription(tmp_path, subscription(billing="annual"), T0)
     state = subscriptions.apply_invoice(tmp_path, invoice(months=12))
     assert state["billing"] == "annual" and state["paid_until"] == credits.add_months(T0, 12)
@@ -273,7 +273,7 @@ def stripe(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "DATA", tmp_path)
     monkeypatch.setattr(settings, "STRIPE_TERMS", False)
     monkeypatch.setattr(settings, "POOL", "us-east-1_x")
-    monkeypatch.setattr(credits, "DAILY", 0)
+    monkeypatch.setattr(credits, "WEEKLY", 0)
     monkeypatch.setattr(payments, "_stripe", payments.Stripe("rk_test_x", send=fake))
     yield fake
     payments.forget_key()
@@ -281,7 +281,7 @@ def stripe(monkeypatch, tmp_path):
 
 def person_ws(home, email="alice@example.com"):
     ws = workspaces.Workspace.__new__(workspaces.Workspace)
-    ws.hosted, ws.email, ws.home, ws._daily = True, email, home, None
+    ws.hosted, ws.email, ws.home, ws._free_day = True, email, home, None
     ws.wallet = workspaces.wallet(home)
     return ws
 
@@ -373,7 +373,7 @@ def test_without_stripe_admins_take_a_plan_free_and_others_cannot(tmp_path, monk
     monkeypatch.setattr(settings, "STRIPE_KEY_PARAM", "")
     monkeypatch.setattr(settings, "FREE_PACKS", False)
     monkeypatch.setattr(settings, "ADMINS", {"boss@example.com"})
-    monkeypatch.setattr(credits, "DAILY", 0)
+    monkeypatch.setattr(credits, "WEEKLY", 0)
     payments.forget_key()
     ws = person_ws(tmp_path / PERSON)
     with pytest.raises(workspaces.Refused):
@@ -384,7 +384,7 @@ def test_without_stripe_admins_take_a_plan_free_and_others_cannot(tmp_path, monk
 
 
 def test_the_dashboard_counts_plans_and_their_margins(tmp_path, monkeypatch):
-    monkeypatch.setattr(credits, "DAILY", 0)
+    monkeypatch.setattr(credits, "WEEKLY", 0)
     home = tmp_path / PERSON
     credits.Wallet(home, carried_usd=0)
     subscriptions.gift(home, "48K", 1)
@@ -423,23 +423,23 @@ def months_on(n: int, extra: float = 60) -> float:
 
 
 @pytest.fixture
-def daily(monkeypatch):
-    monkeypatch.setattr(credits, "DAILY", 30)
+def weekly(monkeypatch):
+    monkeypatch.setattr(credits, "WEEKLY", 50)
     monkeypatch.setattr(credits, "FREE_MONTHS", 3)
     monkeypatch.setattr(credits, "COMEBACK_MONTHS", 3)
 
 
-def test_daily_cycles_are_for_the_first_three_months_only(tmp_path, daily):
+def test_weekly_cycles_are_for_the_first_three_months_only(tmp_path, weekly):
     clock = Clock(T0)
     w = credits.Wallet(tmp_path, now=clock)                    # the welcome opens the free period
     assert w.free_until() == credits.add_months(T0, 3)
     clock.t = months_on(2)
-    assert w.daily()["cycles"] == 30 and w.summary()["daily"] == 30
+    assert w.weekly()["cycles"] == 50 and w.summary()["weekly"] == 50
     clock.t = months_on(3)
-    assert w.daily() is None and w.summary()["daily"] == 0
+    assert w.weekly() is None and w.summary()["weekly"] == 0
 
 
-def test_someone_away_three_months_is_welcomed_back_with_another_free_period(tmp_path, daily):
+def test_someone_away_three_months_is_welcomed_back_with_another_free_period(tmp_path, weekly):
     clock = Clock(T0)
     w = credits.Wallet(tmp_path, now=clock)
     clock.t = months_on(2)
@@ -451,11 +451,31 @@ def test_someone_away_three_months_is_welcomed_back_with_another_free_period(tmp
     back = w.comeback()
     assert back["cycles"] == credits.WELCOME and back["source"] == "comeback" and back["why"] == "away"
     assert w.comeback() is None                                # once
-    assert w.daily()["cycles"] == 30
+    assert w.weekly()["cycles"] == 50
     assert w.free_until() == pytest.approx(credits.add_months(months_on(5), 3), abs=2)
 
 
-def test_someone_who_keeps_using_it_unpaid_gets_no_more_free_cycles(tmp_path, daily):
+def test_the_wallet_welcomes_back_on_the_day_not_the_next_week(tmp_path, weekly, monkeypatch):
+    """The free cycles are looked at once a day: someone due a welcome back mid-week does not wait for Monday."""
+    clock = Clock(T0)
+    monkeypatch.setattr(workspaces.time, "gmtime", lambda t=None, real=time.gmtime: real(clock.t if t is None else t))
+    ws = person_ws(tmp_path / "alice")
+    ws.wallet = credits.Wallet(tmp_path / "w", now=clock)
+    clock.t = months_on(1, 2 * credits.DAY)                    # their only request: 2 March
+    assert ws.budget()["weekly"] == 50
+    ws.wallet.hold("r", 10)
+    ws.wallet.settle("r", 5, {"request": "x"})
+    clock.t = calendar.timegm((2027, 6, 1, 13, 0, 0))          # a Tuesday, a day short of three months away
+    assert ws.budget()["weekly"] == 0
+    clock.t += credits.DAY                                     # the Wednesday of the same week
+    assert ws.budget()["weekly"] == 50
+    given = [g["source"] for g in ws.wallet.grants()]
+    assert given[-2:] == ["comeback", "weekly"]
+    ws.budget()
+    assert len(ws.wallet.grants()) == len(given)               # looking again adds nothing
+
+
+def test_someone_who_keeps_using_it_unpaid_gets_no_more_free_cycles(tmp_path, weekly):
     clock = Clock(T0)
     w = credits.Wallet(tmp_path, now=clock)
     w.buy("C30")
@@ -464,10 +484,10 @@ def test_someone_who_keeps_using_it_unpaid_gets_no_more_free_cycles(tmp_path, da
         w.hold("r", 10)
         w.settle("r", 5, {"request": "x"})
         assert w.comeback() is None
-    assert w.daily() is None
+    assert w.weekly() is None
 
 
-def test_three_months_after_a_plan_ends_free_cycles_come_back(tmp_path, daily):
+def test_three_months_after_a_plan_ends_free_cycles_come_back(tmp_path, weekly):
     clock = Clock(T0)
     w = credits.Wallet(tmp_path, now=clock)
     sub = {**sub_state(anchor=months_on(1), months=4), "status": "canceled"}   # paid months 1-5, then cancelled
@@ -485,7 +505,7 @@ def test_three_months_after_a_plan_ends_free_cycles_come_back(tmp_path, daily):
     assert w.comeback(sub) is None                             # that plan's ending brought them back once already
 
 
-def test_the_page_is_told_when_the_free_period_ends(tmp_path, daily):
+def test_the_page_is_told_when_the_free_period_ends(tmp_path, weekly):
     w = credits.Wallet(tmp_path, now=Clock(T0))
     assert w.summary()["free_until"] == credits.add_months(T0, 3)
     assert "3 months" in credits.PLANS["ZX81"]["note"]

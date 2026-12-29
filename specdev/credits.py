@@ -9,7 +9,7 @@ Three layers (CREDITS.md has the reasoning):
   versioned and every charge records the version it was priced with. A card is worked out from the
   vendor's prices x the markup / what a cycle is worth (a cent), so changing models or prices is
   a new card, not a change in what a cycle is.
-* the wallet: each person's ledger.jsonl of grants (welcome, daily, bought packs, rewards, carried
+* the wallet: each person's ledger.jsonl of grants (welcome, weekly, bought packs, rewards, carried
   over from the old dollar budgets, admin grants), charges and refunds. A grant may expire; spending
   takes from the grant that expires soonest first, so bought cycles (which never do) go last.
   Requests hold cycles while they run (at most the per-request limit) and are charged when they
@@ -31,16 +31,21 @@ import uuid
 from pathlib import Path
 
 RATES = Path(__file__).resolve().parent / "rates.json"
+
+
+def week_of(t: float) -> str:
+    """The ISO week a moment falls in, UTC: "2026-W51"."""
+    return time.strftime("%G-W%V", time.gmtime(t))
 TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
 DAY = 86400
 
 WELCOME = int(os.environ.get("SPECDEV_WELCOME_CYCLES", "300"))       # a new person's first grant (30 days)
-DAILY = int(os.environ.get("SPECDEV_DAILY_CYCLES", "30"))            # free each day, gone at the end of it
+WEEKLY = int(os.environ.get("SPECDEV_WEEKLY_CYCLES", "50"))          # free each week (Monday, UTC), gone at the end of it
 REQUEST_LIMIT = int(os.environ.get("SPECDEV_REQUEST_LIMIT", "500"))  # a request pauses when it has used this many
 FREE_DAYS = 30                                                       # how long welcome and reward grants last
-# Free cycles (the welcome and the daily ones) are for a person's first FREE_MONTHS. After that they stop, until
+# Free cycles (the welcome and the weekly ones) are for a person's first FREE_MONTHS. After that they stop, until
 # the person has been away (no requests) for COMEBACK_MONTHS, or their plan ended that long ago: then a welcome
-# back (WELCOME cycles, FREE_DAYS) opens another FREE_MONTHS of daily cycles, to bring them back.
+# back (WELCOME cycles, FREE_DAYS) opens another FREE_MONTHS of weekly cycles, to bring them back.
 FREE_MONTHS = int(os.environ.get("SPECDEV_FREE_MONTHS", "3"))
 COMEBACK_MONTHS = int(os.environ.get("SPECDEV_COMEBACK_MONTHS", "3"))
 OPENS_FREE = ("welcome", "comeback", "carried")                     # grants that start a free period
@@ -55,13 +60,13 @@ PACKS = {
 }
 # Plans: a monthly allowance of cycles for a monthly or annual fee (prices in pounds; annual = ten months).
 # Each month's allowance lasts that month and ROLLOVER_MONTHS more, then expires; spending takes the soonest
-# to expire first, so daily cycles go before the allowance and bought packs (which never expire) last.
+# to expire first, so weekly cycles go before the allowance and bought packs (which never expire) last.
 # A plan also sets how much one request may hold (``limit``) and how many projects work at once (``desks``).
 # The cycles are about 20-40% more than the same money buys in packs, more on the bigger plans; see CREDITS.md.
 FREE_PLAN = "ZX81"
 PLANS = {
     "ZX81": {"label": "ZX81", "monthly": 0, "annual": 0, "cycles": 0, "limit": REQUEST_LIMIT, "desks": 1,
-             "note": f"free: {WELCOME} cycles to start and {DAILY} a day for your first {FREE_MONTHS} months"},
+             "note": f"free: {WELCOME} cycles to start and {WEEKLY} a week for your first {FREE_MONTHS} months"},
     "16K": {"label": "16K", "monthly": 5, "annual": 50, "cycles": 600, "limit": REQUEST_LIMIT, "desks": 1,
             "note": "a couple of programs a month"},
     "48K": {"label": "48K", "monthly": 12, "annual": 120, "cycles": 1500, "limit": 1000, "desks": 2,
@@ -80,12 +85,13 @@ CARD_FEE = (0.02, 0.20)         # what a card payment costs in £, Stripe UK wit
 USD_PER_GBP = 1.27              # for the admin's margins: model costs are in dollars, packs in pounds
 
 # Roughly what each kind of request costs, for the estimate shown before sending (cycles, low-high).
+# Set at a 3x markup and scaled to the 5x card (2027-02): the work is the same, each cycle buys less of it.
 BANDS = {
-    "tweak": (5, 60, "a small change"),
-    "fix": (30, 200, "a fix"),
-    "feature": (90, 320, "something new in the program"),
-    "program": (300, 1200, "a new program"),
-    "picture": (150, 700, "a picture"),
+    "tweak": (8, 100, "a small change"),
+    "fix": (50, 330, "a fix"),
+    "feature": (150, 530, "something new in the program"),
+    "program": (500, 2000, "a new program"),
+    "picture": (250, 1170, "a picture"),
 }
 
 # Where a request's cycles went, by the tools it used.
@@ -359,21 +365,25 @@ class Wallet:
             return self.grant(WELCOME, "comeback", days=FREE_DAYS, note="Welcome back",
                               why="away" if away else "plan ended")
 
-    def daily(self) -> dict | None:
-        """Today's free cycles, once a day (UTC), lasting until the day ends. Not saved up: unused, they go.
-        Only in a free period (see FREE_MONTHS)."""
-        if DAILY <= 0:
+    def weekly(self) -> dict | None:
+        """This week's free cycles, once a week (weeks start Monday 00:00 UTC), lasting until the week ends.
+
+        Not saved up: what is left at the end of the week goes, and the next week starts again from WEEKLY.
+        Only in a free period (see FREE_MONTHS).
+        """
+        if WEEKLY <= 0:
             return None
         until = self.free_until()
         if until is None or self.now() >= until:
             return None
         now = self.now()
-        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        week = week_of(now)
         with self.lock:
-            if any(g.get("source") == "daily" and g.get("day") == day for g in self.grants()):
+            if any(g.get("source") == "weekly" and g.get("week") == week for g in self.grants()):
                 return None
-            end = (int(now // DAY) + 1) * DAY
-            return self.grant(DAILY, "daily", days=(end - now) / DAY, note="Today's free cycles", day=day)
+            days = int(now // DAY)
+            end = (days - (days + 3) % 7 + 7) * DAY          # next Monday 00:00 UTC (1 Jan 1970 was a Thursday)
+            return self.grant(WEEKLY, "weekly", days=(end - now) / DAY, note="This week's free cycles", week=week)
 
     def allowance(self, sub: dict | None) -> dict | None:
         """This month's cycles of a subscription (``sub``, the person's plan.json), once a month.
@@ -501,7 +511,7 @@ class Wallet:
                     "free": balance - bought - plan, "plan_cycles": plan,
                     "expiring": {"cycles": soonest["left"], "at": soonest["expires"], "source": soonest["source"]}
                     if soonest else None,
-                    "limit": limit, "daily": DAILY if free_until and self.now() < free_until else 0,
+                    "limit": limit, "weekly": WEEKLY if free_until and self.now() < free_until else 0,
                     "free_until": free_until,
                     "packs": [{"id": k, **v} for k, v in PACKS.items()],
                     "plans": [{"id": k, **v} for k, v in PLANS.items()]}
