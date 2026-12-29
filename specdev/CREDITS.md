@@ -129,8 +129,10 @@ and the resentment that expiry brings):
 
 Free cycles **do** expire:
 - Welcome: 300 cycles on sign-up, valid for 30 days. That is enough for 2–3 small programs.
-- Daily: a refill up to 30 cycles a day, which does not accumulate (the Suno model). It covers
-  a tweak or two, so people have a reason to come back without anyone feeling punished.
+- Weekly: 50 cycles each week (from Monday 00:00 UTC, `SPECDEV_WEEKLY_CYCLES`), gone at the end of the
+  week, so nothing carries over. It covers a tweak or two, so people have a reason to come back without
+  anyone feeling punished. (Until Dec 2026 this was 30 a day, which cost about a third of what an
+  average active person paid.)
 
 ## 5. The ledger
 
@@ -139,14 +141,14 @@ cache, `ledger.jsonl` as the truth):
 
 ```json
 {"at": "...", "kind": "grant",  "source": "pack:C30", "cycles": 1000, "expires": null, "payment": "pi_..."}
-{"at": "...", "kind": "grant",  "source": "daily",    "cycles": 30,   "expires": "2027-01-03T00:00Z"}
+{"at": "...", "kind": "grant",  "source": "weekly",   "cycles": 50,   "expires": "2027-01-04T00:00Z", "week": "2026-W53"}
 {"at": "...", "kind": "hold",   "request": "r123", "cycles": 300}
 {"at": "...", "kind": "charge", "request": "r123", "project": "2026...", "cycles": 112,
  "rates": "2027-01", "usage": {"standard": {"cache_read": 41000, "output": 1900, "...": 0}}}
 {"at": "...", "kind": "refund", "request": "r123", "cycles": 56, "reason": "failed"}
 ```
 
-- Spend draws on the grant that **expires soonest** first: daily, then welcome, then bought.
+- Spend draws on the grant that **expires soonest** first: weekly, then welcome, then bought.
 - **Hold, then settle.** Today `_gate` checks only that `remaining > 0`, so a $2 request can
   start with 1¢ left and leave the balance negative. Instead, hold the person's cap at the start
   and charge the real amount at the end.

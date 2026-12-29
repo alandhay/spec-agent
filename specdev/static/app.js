@@ -773,7 +773,7 @@ function drawWallet(w, history) {
   facts.push(fmt(w.bought) + " bought (never run out)  ·  " + fmt(w.free) + " free");
   if (w.expiring) facts.push(fmt(w.expiring.cycles) + " free cycles go " + new Date(w.expiring.at * 1000)
     .toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
-  facts.push(w.daily + " free cycles every day  ·  a request pauses and asks at " + fmt(w.limit));
+  facts.push(w.weekly + " free cycles every week (unused ones don't carry over)  ·  a request pauses and asks at " + fmt(w.limit));
   $("walletFacts").replaceChildren(...facts.map(f => el("div", "", f)));
   $("packs").previousElementSibling.textContent = w.buy === false
     ? "Cycles are not on sale yet. Ask the workbench's admin if you need more."
@@ -790,7 +790,7 @@ function drawWallet(w, history) {
     }
   }
   if (!history) return;
-  const words = { welcome: "Welcome", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
+  const words = { welcome: "Welcome", weekly: "This week's free cycles", daily: "Free cycles for the day", pack: "Bought", reward: "Reward", admin: "From the workbench",
                   carried: "Carried over" };
   $("ledger").replaceChildren(...history.filter(e => e.kind !== "opened").slice(0, 30).map(e => {
     const row = el("div"), what = el("span");

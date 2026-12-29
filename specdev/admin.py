@@ -356,7 +356,7 @@ def pricing(data: Path, now: float | None = None, days: int = 30) -> dict:
     totals = {"charged": 0, "priced": 0, "cost": 0.0, "requests": 0, "uncharged_cost": 0.0}
     sizes: list[int] = []
     owed = {"bought": 0, "free": 0, "people": 0}
-    given = {"welcome": 0, "daily": 0, "reward": 0, "admin": 0, "carried": 0}
+    given = {"welcome": 0, "weekly": 0, "daily": 0, "reward": 0, "admin": 0, "carried": 0}
     bought = {"cycles": 0, "revenue": 0.0, "packs": {}}
     refunded = 0
     if data.is_dir():

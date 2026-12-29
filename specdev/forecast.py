@@ -14,8 +14,8 @@ import math
 
 # -- from this project -------------------------------------------------------------------------
 PACKS = {"C15": (500, 5), "C30": (1000, 10), "C60": (2100, 20), "C90": (4400, 40)}   # cycles, price (£)
-COST_PER_CYCLE_USD = 0.01 / 3       # rates.json: a cycle is 1¢ at list with a 3x markup -> ⅓¢ of model time
-WELCOME, DAILY = 300, 30            # credits.py: free cycles on sign-up (30 days) and each day
+COST_PER_CYCLE_USD = 0.01 / 5       # rates.json: a cycle is 1¢ at list with a 5x markup -> ⅕¢ of model time
+WELCOME, WEEKLY = 300, 50           # credits.py: free cycles on sign-up (30 days) and each week (no carry-over)
 
 # -- guesses (change these) ---------------------------------------------------------------------
 USD_TO_GBP = 0.79
@@ -24,8 +24,8 @@ PAYING_SHARE = 0.03          # of the month's active people, how many buy (freem
 PACKS_PER_PAYER = 1.2        # packs a buyer buys in a month
 RETENTION = 0.60             # of last month's active people, how many are active again
 WELCOME_USED = 0.60          # share of the welcome grant a new person spends
-DAILY_DAYS = 6               # days a month an active person uses their free daily cycles
-DAILY_USED = 0.70            # share of the daily grant used on those days
+WEEKLY_WEEKS = 2.5           # weeks a month an active person uses their free weekly cycles
+WEEKLY_USED = 0.70           # share of the weekly grant used in those weeks
 BOUGHT_SPENT = 0.90          # share of bought cycles that get spent (the rest is breakage)
 CARD = (0.020, 0.20)         # Stripe UK, mixed cards: share + fixed per payment (£). Paddle: (0.05, 0.40)
 VAT_REGISTERED = False       # True: prices include 20% VAT, so a sixth of revenue is the tax man's
@@ -65,7 +65,7 @@ def month(active: float, before: float) -> dict:
     fees = packs * (price * CARD[0] + CARD[1])
     to_gbp = COST_PER_CYCLE_USD * USD_TO_GBP
     paid_model = packs * cycles * BOUGHT_SPENT * to_gbp
-    free_model = (new * WELCOME * WELCOME_USED + active * DAILY * DAILY_DAYS * DAILY_USED) * to_gbp
+    free_model = (new * WELCOME * WELCOME_USED + active * WEEKLY * WEEKLY_WEEKS * WEEKLY_USED) * to_gbp
     kind, aws = server(active)
     costs = vat + fees + paid_model + free_model + aws + FIXED_GBP
     return {"active": active, "new": new, "payers": payers, "revenue": gross, "vat": vat, "fees": fees,
