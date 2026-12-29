@@ -66,6 +66,14 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 UNIT
 
+# Ubuntu's automatic updates restart any service whose libraries they replaced (needrestart), which would cut
+# off whoever is using this one. Leave it running: it picks the update up when the instance next starts, which
+# is never far off as it switches itself off when unused.
+install -d /etc/needrestart/conf.d
+cat >/etc/needrestart/conf.d/specdev.conf <<'NEEDRESTART'
+$nrconf{override_rc}{qr(^specdev\.service$)} = 0;
+NEEDRESTART
+
 # Every five minutes: once nothing has used the service for SPECDEV_STOP_MINUTES, copy everyone's
 # programs to the bucket and switch the instance off. The page's /wake starts it again.
 cat >/usr/local/bin/specdev-idle-stop <<'STOP'
