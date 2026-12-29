@@ -287,3 +287,27 @@ def test_packs_can_be_added_only_by_admins_without_a_payment_step(tmp_path, monk
     monkeypatch.setattr(settings, "FREE_PACKS", True)              # a test stack
     alice.top_up("C15")
     assert alice.wallet.balance() == 500
+
+
+def test_a_request_records_its_tokens_by_role_and_the_coders_contexts():
+    session = bare_session()
+    session._calls = {"lead": {"a"}, "coder": {"b", "c"}}
+    session._roles = {"a": "lead", "b": "coder", "c": "coder"}
+    session._contexts = {"toolu_1"}
+    session._metered = {"a": (SONNET, {"output_tokens": 10, "cache_creation_input_tokens": 100}),
+                        "b": (SONNET, {"output_tokens": 20, "cache_creation_input_tokens": 3000}),
+                        "c": (SONNET, {"output_tokens": 5, "cache_read_input_tokens": 3000})}
+    split = session._split()
+    assert split["calls"] == {"lead": 1, "coder": 2} and split["contexts"] == 1
+    assert split["roles"]["lead"] == {"input": 0, "cache_read": 0, "cache_write": 100, "output": 10}
+    assert split["roles"]["coder"] == {"input": 0, "cache_read": 3000, "cache_write": 3000, "output": 25}
+
+
+def test_the_role_split_takes_output_from_the_stream_and_the_result():
+    session = bare_session()
+    session._calls, session._contexts = {"lead": {"a"}, "coder": {"b"}}, {"t"}
+    session._roles = {"a": "lead", "b": "coder"}
+    session._metered = {"a": (SONNET, {"output_tokens": 2}), "b": (SONNET, {"output_tokens": 3})}
+    session._streamed = {"lead": 400, "coder": 0}
+    split = session._split(output=1500)
+    assert split["roles"]["lead"]["output"] == 400 and split["roles"]["coder"]["output"] == 1100

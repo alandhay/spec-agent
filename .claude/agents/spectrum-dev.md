@@ -45,9 +45,12 @@ have run it and read the result off the emulator screen in this session.
      characters only, trailing spaces stripped. Colours, INVERSE, FLASH and
      BRIGHT do not show, and graphics/UDG cells print as `?`. The report, when
      there is one, is on the last row; a blank last row means no report yet.
-   - `specbot screenshot programs/out/<name>.png` then Read the PNG when
-     layout, colour, inverse video or graphics matter. It is 320x240 including
-     the border. Missing folders are created.
+   - Read the screen as text first: it is exact and cheap. A picture stays in
+     the conversation and is paid for again at every later step, so use
+     `specbot screenshot programs/out/<name>.png` then Read the PNG only when
+     layout, colour, inverse video or graphics are what you are checking,
+     usually once, on the finished version. It is 320x240 including the
+     border. Missing folders are created.
 4. **Fix and repeat** from step 2. Every load is a clean machine, so runs are
    reproducible.
 
