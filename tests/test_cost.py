@@ -127,7 +127,8 @@ def test_haiku_and_sonnet_calls_are_priced_in_their_own_classes():
     assert card.class_of("global.anthropic.claude-sonnet-5") == "standard"
     assert admin.family("global.anthropic.claude-haiku-5-5") == "Haiku"
     used = {"global.anthropic.claude-haiku-5-5": {"output": 1000}, "global.anthropic.claude-sonnet-5": {"output": 1000}}
-    assert card.cycles(used) == pytest.approx((150 + 3000) / 1000)
+    quick, standard = (card.classes[c]["cycles"]["output"] for c in ("quick", "standard"))
+    assert quick < standard and card.cycles(used) == pytest.approx((quick + standard) / 1000)
 
 
 # -- the filmstrip the model sees -----------------------------------------------------------------

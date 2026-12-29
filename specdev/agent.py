@@ -43,7 +43,7 @@ from claude_agent_sdk import (
 
 from specbot.errors import SpecbotError
 
-from . import debugger, sandbox, settings
+from . import credits, debugger, sandbox, settings
 from .prompts import resolve, sections, strip_markers, without_sections
 from .bench import Bench, BenchError
 from .memory import Memory
@@ -587,6 +587,7 @@ class Session:
             self._tools, self._answered = [], False
             self._calls = {"lead": set(), "coder": set()}   # the model's replies this request (one per call)
             self._roles, self._contexts, self._streamed = {}, set(), {"lead": 0, "coder": 0}
+            self._call_output, self._streaming = {}, None
             self._metered, self._paused, self._recorded = {}, False, False
             with self._lock:
                 self.spent = 0.0
@@ -653,9 +654,13 @@ class Session:
 
     def _show(self, message: Any) -> None:
         if isinstance(message, StreamEvent):
+            if (message.event or {}).get("type") == "message_start" and not message.parent_tool_use_id:
+                self._streaming = (message.event.get("message") or {}).get("id")
             if (message.event or {}).get("type") == "message_delta":       # a call's final output count
                 used = int(((message.event.get("usage") or {}).get("output_tokens")) or 0)
                 self._streamed["coder" if message.parent_tool_use_id else "lead"] += used
+                if not message.parent_tool_use_id and self._streaming:
+                    self._call_output[self._streaming] = used
             if not message.parent_tool_use_id:
                 self._show_partial(message.event)
         elif isinstance(message, AssistantMessage):
@@ -724,13 +729,35 @@ class Session:
             asyncio.ensure_future(self._client.interrupt())
 
     def metered_models(self) -> dict[str, dict]:
-        """The current request's tokens so far, {model: {kind: count}}, as the model calls reported them."""
+        """The current request's tokens so far, {model: {kind: count}}, as the model calls reported them, with
+        ``long`` for the part of them in calls whose prompt was long enough to cost more (see _is_long)."""
         models: dict[str, dict] = {}
         for model, usage in self._metered.values():
             into = models.setdefault(model, {})
             for long, short in TOKEN_KINDS.items():
                 into[short] = into.get(short, 0) + int(usage.get(long) or 0)
+            if _is_long(model, usage):
+                dear = into.setdefault("long", {k: 0 for k in TOKEN_KINDS.values()})
+                for long, short in TOKEN_KINDS.items():
+                    dear[short] += int(usage.get(long) or 0)
         return models
+
+    def _long_part(self, model: str, own: dict) -> dict | None:
+        """How much of this request's usage of one model (``own``, from its result) was in long-prompt calls.
+
+        The result has only totals, so this comes from the calls the meter saw. Their prompts are counted
+        exactly; a message's own output count is only what there was when the reply began, so the output is
+        shared out by each call's final count from the stream, or by what the message said without one."""
+        calls = [(key, usage) for key, (name, usage) in getattr(self, "_metered", {}).items() if _same_model(name, model)]
+        dear = [(key, usage) for key, usage in calls if _is_long(model, usage)]
+        if not dear:
+            return None
+        final = getattr(self, "_call_output", {})
+        output = lambda some: sum(max(final.get(key, 0), int(usage.get("output_tokens") or 0), 1) for key, usage in some)
+        part = {short: min(own[short], sum(int(usage.get(long) or 0) for _, usage in dear))
+                for long, short in TOKEN_KINDS.items()}
+        part["output"] = round(own["output"] * output(dear) / output(calls))
+        return part
 
     def _split(self, output: int | None = None) -> dict:
         """How the request's work divided between the lead and the coder: model calls, tokens by kind (as the
@@ -789,6 +816,9 @@ class Session:
                    for k in keys}
             if any(own[k] for k in MODEL_TOKEN_KINDS.values()):
                 models[model] = own
+                long = self._long_part(model, own)
+                if long:
+                    own["long"] = long
         out: dict[str, Any] = {"cost": round(max(0.0, float(message.total_cost_usd or 0) - cost_before), 5)}
         if models:
             out["models"] = models
@@ -800,6 +830,19 @@ TOKEN_KINDS = {"input_tokens": "input", "cache_read_input_tokens": "cache_read",
                "cache_creation_input_tokens": "cache_write", "output_tokens": "output"}
 MODEL_TOKEN_KINDS = {"inputTokens": "input", "cacheReadInputTokens": "cache_read",
                      "cacheCreationInputTokens": "cache_write", "outputTokens": "output"}
+
+
+def _is_long(model: str, usage: dict) -> bool:
+    """Whether a model call's prompt (all of it, cached or not) is over the length its rate card class charges
+    more for. Each call is judged by itself, as the vendor does."""
+    over = credits.card().long_over(model)
+    return over is not None and sum(int(usage.get(k) or 0) for k in TOKEN_KINDS if k != "output_tokens") > over
+
+
+def _same_model(a: str, b: str) -> bool:
+    """A call and the totals may name one model differently: with or without a region, a date or a suffix."""
+    a, b = a.lower(), b.lower()
+    return bool(a and b) and (a in b or b in a)
 
 
 def _usage(message: ResultMessage) -> dict:

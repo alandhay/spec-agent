@@ -78,6 +78,12 @@ The zeros are placeholders. Each value is generated once by a small script:
 sheet. After that the values are frozen until we choose to revise them. This matches
 `admin.family()`, which already groups model ids into Haiku, Sonnet and Opus.
 
+**Long prompts.** Haiku 5.5 costs five times more for a call whose prompt (cached or not) is over 100,000
+tokens. A class can have a `long` block with that length and its own rates; each model call is judged by its
+own prompt, and a request's record says how many of its tokens were in such calls (`long`, within each model's
+counts). The result of a request has only totals, so this comes from the calls the meter saw: anything the
+agent process does without reporting a message is priced at the usual rate.
+
 **Upgrading a model** (e.g. the coder moves from Sonnet 5 to a successor):
 1. Map the new id to its class. The customer price stays the same.
 2. The margin report (section 8) shows the realised markup for that class within a day.

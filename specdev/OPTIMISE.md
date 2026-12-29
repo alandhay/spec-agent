@@ -53,5 +53,6 @@ Both agents on `global.anthropic.claude-sonnet-5`, thinking on (adaptive), as de
 | lead on Haiku 5.5 | 22/24 | 11.8 | 0.038 | 2,587 | 115,606 | 6,605 |
 
 - **Where the saving comes from:** the lead's tokens now cost Haiku prices, and the lead makes about a third of the calls. The coder's share also fell in this run (output 2,200 → 1,327), but with two runs a task that part is probably noise. The *steer* task alone went from 72 to 13 cycles.
+- **Long conversations:** Haiku 5.5 costs five times more once a call's prompt is over 100,000 tokens. The eval runs are single short requests, so they say nothing about this; the rate card prices such calls separately (`long` in `rates.json`).
 - **Briefing rules:** the pass rate held, so `prompt.md`'s briefing rules were not changed.
 - **Deployed:** `deploy.py` now sets `SPECDEV_LEAD_MODEL` to its `SMALL_MODEL`.

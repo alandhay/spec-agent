@@ -10,7 +10,12 @@
     "quick": {
       "label": "Quick", "match": ["haiku"],
       "vendor": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125},
-      "cycles": {"input": 50, "output": 250, "cache_read": 5, "cache_write": 63}
+      "cycles": {"input": 50, "output": 250, "cache_read": 5, "cache_write": 63},
+      "long": {
+        "over": 100000,
+        "vendor": {"input": 0.5, "output": 2.5, "cache_read": 0.05, "cache_write": 0.625},
+        "cycles": {"input": 250, "output": 1250, "cache_read": 25, "cache_write": 313}
+      }
     },
     "standard": {
       "label": "Standard", "match": ["sonnet"],
