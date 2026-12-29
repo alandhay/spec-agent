@@ -232,9 +232,14 @@ def pick(shots: list[Shot], count: int = STRIP) -> list[Shot]:
     return [shots[round(i * (len(shots) - 1) / (count - 1))] for i in range(count)]
 
 
-def filmstrip(shots: list[Shot]) -> bytes:
-    """A grid of frames, each labelled with its time and the keys held, as a PNG."""
-    chosen = pick(shots)
+def filmstrip(shots: list[Shot], count: int = STRIP, scale: float = 1.0) -> bytes:
+    """A grid of up to ``count`` frames, each labelled with its time and the keys held, as a PNG; each frame
+    at ``scale`` of its size (what the model sees costs tokens by area: half the size is a quarter of them)."""
+    chosen = pick(shots, max(2, count))
+    scale = min(1.0, max(0.25, scale))
+    if scale < 1.0:
+        size = (max(1, round(chosen[0].image.width * scale)), max(1, round(chosen[0].image.height * scale)))
+        chosen = [Shot(s.t, s.image.resize(size, Image.NEAREST), s.keys) for s in chosen]
     w, h = chosen[0].image.size
     cols = min(COLUMNS, len(chosen))
     rows = -(-len(chosen) // cols)

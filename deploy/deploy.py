@@ -28,6 +28,11 @@ CONF = Path(os.environ.get("SPECDEV_DEPLOY_CONF") or ROOT / "deploy")
 SUFFIX = "" if STACK == "specdev" else "-" + STACK        # per-stack files: mcp-key.txt, mcp-key-specdev-full.txt
 MODEL = "global.anthropic.claude-sonnet-5"      # Sonnet 5.5 is not enabled on Bedrock in this account yet
 SMALL_MODEL = "global.anthropic.claude-haiku-5-5"
+# The cost levers that are on (specdev/OPTIMISE.md has what each saved). To turn one off on a running site
+# without deploying code, delete its line from /etc/specdev.env and run `sudo systemctl restart specdev`.
+COST = [
+    f"SPECDEV_LEAD_MODEL={SMALL_MODEL}",      # the lead on Haiku, the coder stays on MODEL: half the cost, same passes
+]
 STARTING_BUDGET = "10"          # dollars a new person can spend before topping up
 STOP_MINUTES = "120"            # the instance switches itself off after this long unused
 MCP_PERSON_FILE = CONF / "mcp-person.txt"   # kept out of the repository
@@ -216,6 +221,7 @@ def main() -> int:
         f"ANTHROPIC_MODEL={MODEL}",
         f"ANTHROPIC_SMALL_FAST_MODEL={SMALL_MODEL}",
         f"ANTHROPIC_DEFAULT_HAIKU_MODEL={SMALL_MODEL}",
+        *COST,
         "DISABLE_AUTOUPDATER=1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
         *mcp_settings(out),

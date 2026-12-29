@@ -43,13 +43,46 @@ from claude_agent_sdk import (
 
 from specbot.errors import SpecbotError
 
-from . import debugger, sandbox
-from .prompts import strip_markers
+from . import credits, debugger, sandbox, settings
+from .prompts import resolve, sections, strip_markers, without_sections
 from .bench import Bench, BenchError
 from .memory import Memory
 
-PROMPT = (Path(__file__).resolve().parent / "prompt.md").read_text(encoding="utf-8")          # the lead
-CODER_PROMPT = strip_markers((Path(__file__).resolve().parent / "coder.md").read_text(encoding="utf-8"))  # its specialist
+HERE = Path(__file__).resolve().parent
+LEAD_SOURCE = (HERE / "prompt.md").read_text(encoding="utf-8")                 # the lead
+CODER_SOURCE = strip_markers((HERE / "coder.md").read_text(encoding="utf-8"))  # its specialist
+FLAGS = ("BRIEF_ONCE", "LEAD_SMALL_JOBS", "TEXT_FIRST", "SLIM_PROMPTS")      # settings that choose a prompt's wording
+# With SLIM_PROMPTS, these parts of the Spectrum reference leave the coder's prompt for the reference tool.
+ON_REQUEST = {"the machine": "The machine", "machine code": "Machine-code practice"}
+
+
+def flags() -> set[str]:
+    """The prompt variants turned on (specdev/settings.py): the names of the prompts' ``when`` blocks."""
+    return {name for name in FLAGS if getattr(settings, name, False)}
+
+
+def lead_prompt() -> str:
+    return resolve(LEAD_SOURCE, flags())
+
+
+def coder_prompt() -> str:
+    text = resolve(CODER_SOURCE, flags())
+    if "SLIM_PROMPTS" in flags():
+        text = without_sections(text, set(ON_REQUEST.values()))
+    return text
+
+
+def reference(topic: str) -> str:
+    """A part of the Spectrum reference (spectrum.md) by topic, for the coder's reference tool."""
+    parts = sections((HERE / "spectrum.md").read_text(encoding="utf-8"))
+    heading = ON_REQUEST.get(topic.strip().lower()) or next(
+        (h for h in parts if h.lower() == topic.strip().lower()), None)
+    if heading not in parts:
+        return f"No such part. Topics: {', '.join(ON_REQUEST)} (and the parts already in your instructions)."
+    return parts[heading]
+
+
+PROMPT, CODER_PROMPT = resolve(LEAD_SOURCE), resolve(CODER_SOURCE)   # as they are with every setting off
 CODER = "spectrum-coder"
 SERVER = "spectrum"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
@@ -61,14 +94,43 @@ _SLEEP = object()
 _CLOSE = object()
 _GENERATIONS = itertools.count(1)   # unique across sessions, so a page that changes to another one starts again
 LIVE_TAIL = 4000                    # characters of a part-written block sent to the page
-THINKING_TOKENS = int(os.environ.get("SPECDEV_THINKING_TOKENS", "4000"))   # 0 = no visible reasoning
+# Reasoning, billed as output. On current models any budget means "think as needed" (adaptive), so this is
+# on/off: 0 turns thinking off. How hard each agent thinks is settings.LEAD_EFFORT / CODER_EFFORT.
+THINKING_TOKENS = int(os.environ.get("SPECDEV_THINKING_TOKENS", "4000"))
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # Intended: only the file tools go through the callback.
 warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
 
+def coder_tools() -> list[str]:
+    """The workbench tools the coder may use (with SLIM_PROMPTS, the reference too)."""
+    return EMULATOR_TOOLS + (["reference"] if settings.SLIM_PROMPTS else [])
+
+
 def _schema(required: list[str], **properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": required}
+
+
+def models() -> tuple[str | None, str | None]:
+    """(the lead's model, the coder's) from the settings. None leaves it to Claude Code: for the lead its own
+    model (ANTHROPIC_MODEL hosted), for the coder the lead's. With only the lead's set, the coder keeps the
+    model both had before (SPECDEV_MODEL, else ANTHROPIC_MODEL), so moving the lead does not move the coder."""
+    both = os.environ.get("SPECDEV_MODEL") or None
+    lead = settings.LEAD_MODEL or both
+    coder = settings.CODER_MODEL or ((both or os.environ.get("ANTHROPIC_MODEL") or None) if settings.LEAD_MODEL else None)
+    return lead, coder
+
+
+def thinking() -> dict:
+    """The thinking options for the agent: off with SPECDEV_THINKING_TOKENS=0, else as before."""
+    if THINKING_TOKENS <= 0:
+        return {"thinking": {"type": "disabled"}}
+    return {"max_thinking_tokens": THINKING_TOKENS}
+
+
+def effort(value: str) -> str | None:
+    return value if value in EFFORTS else None
 
 
 def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None) -> list:
@@ -181,6 +243,16 @@ def make_tools(bench: Bench, memory: Memory | None = None, projects: Any = None)
         return await call(bench.debug, args["file"], points, args.get("wait_seconds", 30), args.get("code") or [])
 
     tools = [run_program, read_screen, screenshot, press_keys, play_test, type_text, assemble, debug_program]
+    if settings.SLIM_PROMPTS:
+        @tool("reference",
+              "A part of the ZX Spectrum reference that is not in your instructions: \"the machine\" (memory map, "
+              "screen and attribute layout, ROM routines, sound, the 128K) or \"machine code\" (sjasmplus, loaders, "
+              "calling conventions). Read it before writing machine code or working with the hardware.",
+              _schema(["topic"], topic={"type": "string", "enum": list(ON_REQUEST)}))
+        async def reference_tool(args):
+            return {"content": [{"type": "text", "text": reference(str(args.get("topic", "")))}]}
+
+        tools.append(reference_tool)
     if projects is not None:
         about = {"name": {"type": "string", "description": "A short title, e.g. \"Snake with sound\" (at most 48 characters)"},
                  "summary": {"type": "string", "description": "One or two sentences on what the program is and does, "
@@ -330,6 +402,9 @@ class Session:
         self._on_done = on_done             # given a record of each finished request (what, tools, cost)
         self._request, self._tools = "", []
         self._calls: dict[str, set] = {"lead": set(), "coder": set()}
+        self._roles: dict[str, str] = {}    # model call -> "lead" | "coder", for the tokens by role
+        self._contexts: set[str] = set()    # the coder's fresh contexts this request (one per Agent call)
+        self._streamed = {"lead": 0, "coder": 0}   # output tokens as the stream's message_delta events give them
         self._live: dict[int, dict] = {}    # what the agent is part-way through saying, by block number
         self._resume = resume               # the agent session to pick up again
         self._answered = False              # has the agent said anything for the current request?
@@ -448,10 +523,16 @@ class Session:
         guard, hook = make_guard(self.bench.programs)
         notes = (self.memory.prompt() if self.memory else
                  "\n\n(There is no memory in this conversation: the remember and forget tools are not available.)")
+        lead_model, coder_model = models()
+        coder_extra: dict[str, Any] = {}
+        if coder_model:
+            coder_extra["model"] = coder_model
+        if effort(settings.CODER_EFFORT):
+            coder_extra["effort"] = effort(settings.CODER_EFFORT)
         return ClaudeAgentOptions(
-            system_prompt=PROMPT + notes,
+            system_prompt=lead_prompt() + notes,
             cli_path=self._launcher() if sandbox.enabled() else None,
-            model=os.environ.get("SPECDEV_MODEL") or None,
+            model=lead_model,
             cwd=str(self.bench.programs),
             tools=[*FILE_TOOLS, SUBAGENT_TOOL],
             allowed_tools=[f"mcp__{SERVER}"],
@@ -460,18 +541,20 @@ class Session:
             agents={CODER: AgentDefinition(
                 description="Specialist in ZX Spectrum programming (Sinclair BASIC and Z80) who writes, runs, tests "
                             "and debugs programs on the emulator. Give it a complete brief; it reports back.",
-                prompt=CODER_PROMPT,
-                tools=[*FILE_TOOLS, *(f"mcp__{SERVER}__{name}" for name in EMULATOR_TOOLS)],
-                background=False)},      # the lead waits for its report (in the background its steps never show)
+                prompt=coder_prompt(),
+                tools=[*FILE_TOOLS, *(f"mcp__{SERVER}__{name}" for name in coder_tools())],
+                background=False, **coder_extra)},      # the lead waits for its report (in the background its steps never show)
             forward_subagent_text=True,
             # The coder must finish within the lead's turn: run in the background, its report would come in a
             # turn of its own after this request had already been marked finished.
-            env={"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
+            env={"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                 **({"ENABLE_PROMPT_CACHING_1H": "1"} if settings.CACHE_1H else {})},
             can_use_tool=guard,
             hooks={"PreToolUse": [HookMatcher(matcher="|".join(FILE_TOOLS), hooks=[hook])]},
             resume=self._resume,
             include_partial_messages=True,
-            max_thinking_tokens=THINKING_TOKENS or None,
+            **thinking(),
+            **({"effort": effort(settings.LEAD_EFFORT)} if effort(settings.LEAD_EFFORT) else {}),
             mcp_servers={SERVER: server},
             strict_mcp_config=True,
             setting_sources=[],
@@ -503,6 +586,8 @@ class Session:
             self._set_running(True)
             self._tools, self._answered = [], False
             self._calls = {"lead": set(), "coder": set()}   # the model's replies this request (one per call)
+            self._roles, self._contexts, self._streamed = {}, set(), {"lead": 0, "coder": 0}
+            self._call_output, self._streaming = {}, None
             self._metered, self._paused, self._recorded = {}, False, False
             with self._lock:
                 self.spent = 0.0
@@ -569,12 +654,22 @@ class Session:
 
     def _show(self, message: Any) -> None:
         if isinstance(message, StreamEvent):
+            if (message.event or {}).get("type") == "message_start" and not message.parent_tool_use_id:
+                self._streaming = (message.event.get("message") or {}).get("id")
+            if (message.event or {}).get("type") == "message_delta":       # a call's final output count
+                used = int(((message.event.get("usage") or {}).get("output_tokens")) or 0)
+                self._streamed["coder" if message.parent_tool_use_id else "lead"] += used
+                if not message.parent_tool_use_id and self._streaming:
+                    self._call_output[self._streaming] = used
             if not message.parent_tool_use_id:
                 self._show_partial(message.event)
         elif isinstance(message, AssistantMessage):
             self._answered = True
             by = {"within": message.parent_tool_use_id} if message.parent_tool_use_id else {}
             self._calls["coder" if by else "lead"].add(message.message_id or id(message))
+            self._roles[message.message_id or str(id(message))] = "coder" if by else "lead"
+            if by:
+                self._contexts.add(message.parent_tool_use_id)
             self._meter(message)
             for block in message.content:
                 if not by:                  # the reply being written is the lead's; the coder's arrive whole
@@ -607,7 +702,7 @@ class Session:
                       "seconds": round(message.duration_ms / 1000, 1), "turns": message.num_turns,
                       "tools": self._tools, "session": self._resume,
                       "failed": bool(message.is_error) and not self._paused, **used,
-                      "calls": {who: len(ids) for who, ids in self._calls.items()}}
+                      **self._split((used.get("tokens") or {}).get("output"))}
             if self._paused:
                 record["paused"] = True
             charged = self._on_done(record) if self._on_done else None
@@ -634,13 +729,56 @@ class Session:
             asyncio.ensure_future(self._client.interrupt())
 
     def metered_models(self) -> dict[str, dict]:
-        """The current request's tokens so far, {model: {kind: count}}, as the model calls reported them."""
+        """The current request's tokens so far, {model: {kind: count}}, as the model calls reported them, with
+        ``long`` for the part of them in calls whose prompt was long enough to cost more (see _is_long)."""
         models: dict[str, dict] = {}
         for model, usage in self._metered.values():
             into = models.setdefault(model, {})
             for long, short in TOKEN_KINDS.items():
                 into[short] = into.get(short, 0) + int(usage.get(long) or 0)
+            if _is_long(model, usage):
+                dear = into.setdefault("long", {k: 0 for k in TOKEN_KINDS.values()})
+                for long, short in TOKEN_KINDS.items():
+                    dear[short] += int(usage.get(long) or 0)
         return models
+
+    def _long_part(self, model: str, own: dict) -> dict | None:
+        """How much of this request's usage of one model (``own``, from its result) was in long-prompt calls.
+
+        The result has only totals, so this comes from the calls the meter saw. Their prompts are counted
+        exactly; a message's own output count is only what there was when the reply began, so the output is
+        shared out by each call's final count from the stream, or by what the message said without one."""
+        calls = [(key, usage) for key, (name, usage) in getattr(self, "_metered", {}).items() if _same_model(name, model)]
+        dear = [(key, usage) for key, usage in calls if _is_long(model, usage)]
+        if not dear:
+            return None
+        final = getattr(self, "_call_output", {})
+        output = lambda some: sum(max(final.get(key, 0), int(usage.get("output_tokens") or 0), 1) for key, usage in some)
+        part = {short: min(own[short], sum(int(usage.get(long) or 0) for _, usage in dear))
+                for long, short in TOKEN_KINDS.items()}
+        part["output"] = round(own["output"] * output(dear) / output(calls))
+        return part
+
+    def _split(self, output: int | None = None) -> dict:
+        """How the request's work divided between the lead and the coder: model calls, tokens by kind (as the
+        calls reported them) and the coder's fresh contexts (each one writes its whole prefix to the cache).
+
+        A call's usage as its message reports it has the output counted when the reply began, not when it
+        ended; the stream's message_delta events give the final count. With the request's whole ``output``
+        (from its result), the lead's is what its stream gave and the coder's the rest."""
+        roles: dict[str, dict[str, int]] = {}
+        of = getattr(self, "_roles", {})
+        for key, (_, usage) in self._metered.items():
+            into = roles.setdefault(of.get(key, "lead"), {k: 0 for k in TOKEN_KINDS.values()})
+            for long, short in TOKEN_KINDS.items():
+                into[short] += int(usage.get(long) or 0)
+        streamed = getattr(self, "_streamed", {})
+        if streamed.get("lead") and "lead" in roles:
+            roles["lead"]["output"] = max(roles["lead"]["output"], streamed["lead"])
+        if output is not None and "coder" in roles:
+            roles["coder"]["output"] = max(roles["coder"]["output"], output - roles.get("lead", {}).get("output", 0))
+        return {"calls": {who: len(ids) for who, ids in self._calls.items()}, "roles": roles,
+                "contexts": len(getattr(self, "_contexts", ()))}
 
     def _record_unfinished(self) -> None:
         """A request that ended without a result (the agent process died, the connection dropped...) still
@@ -656,7 +794,7 @@ class Session:
                   "tools": self._tools, "session": self._resume, "failed": True, "unfinished": True,
                   "cost": 0.0, "models": models,
                   "tokens": {kind: sum(m.get(kind, 0) for m in models.values()) for kind in TOKEN_KINDS.values()},
-                  "calls": {who: len(ids) for who, ids in self._calls.items()}}
+                  **self._split()}
         try:
             self._on_done(record)
         except Exception as exc:            # never let the accounting stop the agent's thread
@@ -678,6 +816,9 @@ class Session:
                    for k in keys}
             if any(own[k] for k in MODEL_TOKEN_KINDS.values()):
                 models[model] = own
+                long = self._long_part(model, own)
+                if long:
+                    own["long"] = long
         out: dict[str, Any] = {"cost": round(max(0.0, float(message.total_cost_usd or 0) - cost_before), 5)}
         if models:
             out["models"] = models
@@ -689,6 +830,19 @@ TOKEN_KINDS = {"input_tokens": "input", "cache_read_input_tokens": "cache_read",
                "cache_creation_input_tokens": "cache_write", "output_tokens": "output"}
 MODEL_TOKEN_KINDS = {"inputTokens": "input", "cacheReadInputTokens": "cache_read",
                      "cacheCreationInputTokens": "cache_write", "outputTokens": "output"}
+
+
+def _is_long(model: str, usage: dict) -> bool:
+    """Whether a model call's prompt (all of it, cached or not) is over the length its rate card class charges
+    more for. Each call is judged by itself, as the vendor does."""
+    over = credits.card().long_over(model)
+    return over is not None and sum(int(usage.get(k) or 0) for k in TOKEN_KINDS if k != "output_tokens") > over
+
+
+def _same_model(a: str, b: str) -> bool:
+    """A call and the totals may name one model differently: with or without a region, a date or a suffix."""
+    a, b = a.lower(), b.lower()
+    return bool(a and b) and (a in b or b in a)
 
 
 def _usage(message: ResultMessage) -> dict:

@@ -168,21 +168,34 @@ class RateCard:
                 return key
         return self.default
 
-    def cycles(self, models: dict[str, dict]) -> float:
-        """The exact price of some usage, {model id: {token kind: count}}; not rounded."""
+    def long_over(self, model: str) -> int | None:
+        """The prompt length (tokens) above which a call to this model costs its class's ``long`` rates
+        (Haiku 5.5: 100,000); None for a class with one price."""
+        long = self.classes[self.class_of(model)].get("long")
+        return int(long["over"]) if long else None
+
+    def _sum(self, models: dict[str, dict], table: str) -> float:
+        """Usage x one table of the card ("cycles" or "vendor"). A model's counts are all its tokens; ``long``
+        among them says how many of those were in calls with a prompt over the class's limit."""
         total = 0.0
         for model, used in models.items():
-            rates = self.classes[self.class_of(model)]["cycles"]
-            total += sum(float(used.get(kind) or 0) * rates[kind] for kind in TOKEN_KINDS) / 1e6
-        return total
+            spec = self.classes[self.class_of(model)]
+            long = (used.get("long") or {}) if spec.get("long") else {}
+            for kind in TOKEN_KINDS:
+                count = float(used.get(kind) or 0)
+                dear = min(count, float(long.get(kind) or 0))
+                total += (count - dear) * spec[table][kind]
+                if dear:
+                    total += dear * spec["long"][table][kind]
+        return total / 1e6
+
+    def cycles(self, models: dict[str, dict]) -> float:
+        """The exact price of some usage, {model id: {token kind: count}}; not rounded."""
+        return self._sum(models, "cycles")
 
     def vendor_usd(self, models: dict[str, dict]) -> float:
         """What the same usage costs us at the vendor prices on the card."""
-        total = 0.0
-        for model, used in models.items():
-            rates = self.classes[self.class_of(model)]["vendor"]
-            total += sum(float(used.get(kind) or 0) * rates[kind] for kind in TOKEN_KINDS) / 1e6
-        return total
+        return self._sum(models, "vendor")
 
     def charge(self, models: dict[str, dict]) -> int:
         """What a finished request is charged: whole cycles, rounded up, with the minimum charge."""
@@ -192,7 +205,9 @@ class RateCard:
     def check(self) -> list[str]:
         """Problems with the card: a class whose cycles do not keep the floor markup over its vendor price."""
         out = []
-        for key, spec in self.classes.items():
+        rates = [(key, spec) for key, spec in self.classes.items()]
+        rates += [(f"{key} (long prompts)", spec["long"]) for key, spec in self.classes.items() if spec.get("long")]
+        for key, spec in rates:
             for kind in TOKEN_KINDS:
                 vendor, cycles = spec["vendor"][kind], spec["cycles"][kind]
                 if vendor and cycles * self.cycle_usd / vendor < self.floor - 1e-9:

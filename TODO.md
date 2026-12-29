@@ -46,7 +46,7 @@ They are not deployed, and Stripe is not connected to the site yet. Steps and ch
 ## Pricing
 
 - [x] **Rate card 2027-02** (markup 3× → 5×) with 50 free cycles a week, for a person's first three months (and after a welcome back).
-- [ ] **Revisit plan sizes and the wording on packs and plans.** They were set at 3×. A new program is now estimated at 500–2,000 cycles, so "a few small programs" (C15, 500 cycles) and "a couple of programs a month" (16K, 600) promise too much, and the 300 welcome cycles may not finish one program. Running the lead on Haiku (branch `cost-optimise`) roughly halves what a request takes.
+- [ ] **Revisit plan sizes and the wording on packs and plans.** They were set at 3×. A new program is now estimated at 500–2,000 cycles, so "a few small programs" (C15, 500 cycles) and "a couple of programs a month" (16K, 600) promise too much, and the 300 welcome cycles may not finish one program. Running the lead on Haiku (`specdev/OPTIMISE.md`; not deployed yet) roughly halves what a request takes.
 - [ ] **Decide plan prices and yearly pricing.** Prices are £5 / £12 / £25 / £50, and yearly is currently 2 months free. At 5× every yearly plan stays above the 2.2× floor, even VAT-registered.
 - [ ] **Plan perks still to build:** model choice (48K and up), first in line when busy (128K+), a cap on saved projects.
 - [ ] **Bring payments to `main` and the stable site**, when ready (`stripe-payments` + `subscriptions`).

@@ -6,6 +6,16 @@ Sinclair BASIC, the machine, machine-code practice. Two prompts carry it, betwee
 * ``specdev/coder.md`` – the workbench's coder sub-agent (tools: run_program, assemble...)
 * ``.claude/agents/spectrum-dev.md`` – the Claude Code agent (tools: the specbot CLI)
 
+A prompt may also say something two ways, chosen by a setting (specdev/settings.py) when it is loaded:
+
+    <!-- when TEXT_FIRST -->
+    the new way
+    <!-- else -->
+    the way it was
+    <!-- end when -->
+
+(``else`` is optional); ``resolve`` keeps the one that applies. Each cost lever in OPTIMISE.md is one.
+
 Edit ``spectrum.md``, then copy it into both:
 
     python -m specdev.prompts            # rewrite the copies
@@ -38,6 +48,37 @@ def render(text: str, shared: str) -> str:
 def strip_markers(text: str) -> str:
     """The prompt as the model gets it: without the marker comments, which mean nothing to it."""
     return text.replace(BEGIN + "\n", "").replace("\n" + END, "")
+
+
+_BODY = r"((?:(?!<!-- when |<!-- else -->|<!-- end when -->).)*?)"     # no block markers inside: the innermost
+WHEN = re.compile(r"<!-- when ([A-Z_]+) -->\n" + _BODY + r"(?:<!-- else -->\n" + _BODY + r")?<!-- end when -->\n?",
+                  re.DOTALL)
+
+
+def resolve(text: str, on: set[str] | frozenset[str] = frozenset()) -> str:
+    """``text`` with each ``when`` block replaced by its first part if its name is ``on``, else its ``else``
+    part. Blocks may sit inside one another: the innermost are settled first."""
+    while True:
+        done = WHEN.sub(lambda m: m.group(2) if m.group(1) in on else (m.group(3) or ""), text)
+        if done == text:
+            return done
+        text = done
+
+
+def flags_in(text: str) -> set[str]:
+    """The names the text's ``when`` blocks are chosen by."""
+    return set(re.findall(r"<!-- when ([A-Z_]+) -->", text))
+
+
+def sections(text: str) -> dict[str, str]:
+    """The ``## `` sections of a markdown text by heading (without the hashes), each with its heading line."""
+    parts = re.split(r"(?m)^(## .*)\n", text)
+    return {parts[i][3:].strip(): parts[i] + "\n" + parts[i + 1] for i in range(1, len(parts), 2)}
+
+
+def without_sections(text: str, headings: set[str]) -> str:
+    """``text`` without the ``## `` sections named (each up to the next heading of level 1 or 2)."""
+    return re.sub(r"(?ms)^## (" + "|".join(re.escape(h) for h in headings) + r")\n.*?(?=^#{1,2} |\Z)", "", text)
 
 
 def stale(targets=TARGETS, shared_path: Path = SHARED) -> list[Path]:
