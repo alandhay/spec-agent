@@ -490,7 +490,7 @@ class Workspace:
         self.email = ""                     # hosted: the sign-in address, from the token
         self._cpu: tuple[float, float] | None = None
         self.wallet = wallet(self.home) if self.hosted else None
-        self._daily = ""                    # the day today's free cycles were given
+        self._free_day = ""                 # the day the free cycles were last looked at
         self.desk_for(self.library.current)
 
     # -- desks ---------------------------------------------------------------------
@@ -587,10 +587,10 @@ class Workspace:
             return None
         today = time.strftime("%Y-%m-%d", time.gmtime())
         state = subscriptions.read(self.home)
-        if self._daily != today:
-            self._daily = today
+        if self._free_day != today:
+            self._free_day = today
             self.wallet.comeback(state)     # back after a long while: free cycles again
-            self.wallet.daily()
+            self.wallet.weekly()          # once a week; asked every day, as the welcome back is
         if state:
             self.wallet.allowance(state)
         plan = credits.plan_of(state)

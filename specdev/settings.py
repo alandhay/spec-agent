@@ -39,3 +39,27 @@ STRIPE_KEY_PARAM = os.environ.get("SPECDEV_STRIPE_KEY_PARAM", "")
 STRIPE_TERMS = os.environ.get("SPECDEV_STRIPE_TERMS", "") == "1"
 # The site's own host names besides PUBLIC_URL's (comma-separated): Stripe sends people back to the one they came from.
 HOSTS = {h.strip().lower() for h in os.environ.get("SPECDEV_HOSTS", "").split(",") if h.strip()}
+
+# -- what a request costs in model tokens (specdev/OPTIMISE.md); unset, each is as it was -----------
+# Reasoning: SPECDEV_THINKING_TOKENS (agent.py) is on/off on current models (0 = off); effort sets how hard
+# each agent thinks when it does: low, medium, high, xhigh or max ("" = the model's default).
+LEAD_EFFORT = os.environ.get("SPECDEV_LEAD_EFFORT", "")
+CODER_EFFORT = os.environ.get("SPECDEV_CODER_EFFORT", "")
+# Models: the lead (talks, briefs) and the coder (writes, runs, debugs). Unset, both are SPECDEV_MODEL or
+# Claude Code's own (ANTHROPIC_MODEL); with only the lead's set, the coder keeps the one both had.
+LEAD_MODEL = os.environ.get("SPECDEV_LEAD_MODEL", "")
+CODER_MODEL = os.environ.get("SPECDEV_CODER_MODEL", "")
+# Fewer fresh coder contexts: the lead briefs the coder once per request, and does small changes itself.
+BRIEF_ONCE = os.environ.get("SPECDEV_BRIEF_ONCE", "") == "1"
+LEAD_SMALL_JOBS = os.environ.get("SPECDEV_LEAD_SMALL_JOBS", "") == "1"
+# Text before pictures: the coder reads the screen as text first and takes screenshots only for colour,
+# layout or graphics; the play_test filmstrip sent to the model has this many frames at this scale.
+TEXT_FIRST = os.environ.get("SPECDEV_TEXT_FIRST", "") == "1"
+FILMSTRIP_FRAMES = int(os.environ.get("SPECDEV_FILMSTRIP_FRAMES", "12"))
+FILMSTRIP_SCALE = float(os.environ.get("SPECDEV_FILMSTRIP_SCALE", "1"))
+# Slimmer prompts: the machine and machine-code reference behind a reference(topic) tool, the tool lists
+# that repeat the tools' own descriptions left out.
+SLIM_PROMPTS = os.environ.get("SPECDEV_SLIM_PROMPTS", "") == "1"
+# The 1-hour prompt cache (Claude Code's ENABLE_PROMPT_CACHING_1H, on Bedrock too): writes cost 2x input
+# instead of 1.25x, reads the same; it pays only when people pause 5-60 minutes between messages (OPTIMISE.md).
+CACHE_1H = os.environ.get("SPECDEV_CACHE_1H", "") == "1"

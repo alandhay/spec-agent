@@ -275,7 +275,10 @@ class Bench:
         text = playtest.describe(shots, steps, report)
         if self._cancelled.is_set():
             text = "The play-test was stopped early.\n" + text
-        return f"{text}\n\nThe screen at the end:\n{screen}", playtest.filmstrip(shots)
+        from . import settings      # the cost settings: how big a filmstrip the model is sent (the GIF stays whole)
+
+        return f"{text}\n\nThe screen at the end:\n{screen}", playtest.filmstrip(
+            shots, settings.FILMSTRIP_FRAMES, settings.FILMSTRIP_SCALE)
 
     def type_text(self, text: str) -> str:
         with self._lock:

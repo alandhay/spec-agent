@@ -774,7 +774,7 @@ function drawWallet(w, history) {
   facts.push((w.plan_cycles ? fmt(w.plan_cycles) + " from your plan  ·  " : "") + fmt(w.bought) + " bought (never run out)  ·  " + fmt(w.free) + " free");
   if (w.expiring) facts.push(fmt(w.expiring.cycles) + " free cycles go " + new Date(w.expiring.at * 1000)
     .toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
-  facts.push((w.daily ? w.daily + " free cycles every day until " + day(w.free_until) + "  ·  " : "") +
+  facts.push((w.weekly ? w.weekly + " free cycles every week until " + day(w.free_until) + " (unused ones don't carry over)" + "  ·  " : "") +
              "a request pauses and asks at " + fmt(w.limit));
   $("walletFacts").replaceChildren(...facts.map(f => el("div", "", f)));
   drawPlans(w);
@@ -798,7 +798,7 @@ function drawWallet(w, history) {
     }
   }
   if (!history) return;
-  const words = { welcome: "Welcome", comeback: "Welcome back", daily: "Today's free cycles", pack: "Bought", reward: "Reward", admin: "From the workbench",
+  const words = { welcome: "Welcome", comeback: "Welcome back", weekly: "This week's free cycles", daily: "Free cycles for the day", pack: "Bought", reward: "Reward", admin: "From the workbench",
                   carried: "Carried over" };
   const takenBack = { refunded: "Taken back: payment refunded", disputed: "Taken back: payment disputed" };
   $("ledger").replaceChildren(...history.filter(e => e.kind !== "opened").slice(0, 30).map(e => {
